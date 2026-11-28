@@ -28,6 +28,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Fulfiller" };
+
 export const dynamic = "force-dynamic";
 
 const EMPTY_STATS: FulfillerStats = {

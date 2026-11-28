@@ -18,13 +18,14 @@ import {
   type Trial,
 } from "./lib";
 
-const TITLE = "Pixl · Dashboard";
+const PAGE_TITLE = "Dashboard";
+const TITLE = `Pixl · ${PAGE_TITLE}`;
 const DESCRIPTION = "Your Pixl status at a glance: level, Pixels, Restoration Energy and what's next.";
 const URL = `${config.urls.site}/dashboard`;
 const IMAGE = `${config.urls.site}/dashboard/og.png`;
 
 export const metadata: Metadata = {
-  title: TITLE,
+  title: PAGE_TITLE,
   description: DESCRIPTION,
   alternates: { canonical: URL },
   openGraph: {

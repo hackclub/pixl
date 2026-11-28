@@ -26,6 +26,8 @@ import {
   formatDate,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Show & Tell" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ShowNTellPage({

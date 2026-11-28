@@ -9,6 +9,8 @@ import { config } from "@/app/_generated/config";
 import { getReviewGrantView, progressLine, progressPct } from "@/lib/reviewGrants";
 import { reviewerPlayerId, reviewerPlayerIds } from "../reviewerLinks";
 
+export const metadata = { title: "My stats" };
+
 export const dynamic = "force-dynamic";
 
 interface ReviewerStats {

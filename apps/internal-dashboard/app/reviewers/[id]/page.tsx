@@ -50,6 +50,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Reviewer" };
+
 export const dynamic = "force-dynamic";
 
 const EMPTY_STATS: ReviewerStats = {

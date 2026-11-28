@@ -26,6 +26,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: { absolute: "Overview · Pixl" } };
+
 const FEED_BADGE: Record<string, { label: string; tone: Tone }> = {
   mod: { label: "Mod", tone: "warning" },
   team: { label: "Team", tone: "danger" },

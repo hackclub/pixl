@@ -7,6 +7,8 @@ import { TelescreenReviewTable } from "../TelescreenReviewTable";
 import { FRAUD_SCORE_THRESHOLD } from "@/lib/robertOutcome";
 import { ActionButton, Badge, Card, Flash, CardHeader, EmptyState, Mono, Muted, StatusBadge, Table, TextLink } from "@/app/_ui/ui";
 
+export const metadata = { title: "Fraud reviews" };
+
 export const dynamic = "force-dynamic";
 
 function dayKey(iso: string | null): string {

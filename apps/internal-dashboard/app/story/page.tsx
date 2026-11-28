@@ -16,6 +16,8 @@ import {
   Textarea,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Story" };
+
 export const dynamic = "force-dynamic";
 
 const KINDS = ["chapter", "operation", "prologue"];

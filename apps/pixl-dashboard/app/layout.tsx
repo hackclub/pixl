@@ -26,7 +26,7 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(config.urls.site),
-  title: { default: "Pixl", template: "%s | Pixl" },
+  title: { default: `Pixl — ${config.tagline}`, template: "%s · Pixl" },
   description: config.tagline,
 };
 

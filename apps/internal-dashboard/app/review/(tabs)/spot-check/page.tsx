@@ -6,6 +6,8 @@ import { listBlackoutQueueProjectIds } from "@/lib/operations";
 import { Card, CardHeader } from "@/app/_ui/ui";
 import { TelescreenReviewTable } from "../TelescreenReviewTable";
 
+export const metadata = { title: "Spot check" };
+
 export const dynamic = "force-dynamic";
 
 // Final-verdict queue (owners and final reviewers): projects Robert already reviewed as

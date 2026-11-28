@@ -4,6 +4,8 @@ import { getBudgetCash } from "@/lib/budgetCash";
 import { getBudgetPosition } from "@/lib/budgetPosition";
 import { BudgetView } from "./BudgetView";
 
+export const metadata = { title: "Budget" };
+
 export const dynamic = "force-dynamic";
 
 export default async function BudgetPage() {

@@ -107,6 +107,8 @@ import {
 import Tabs from "@/app/_ui/Tabs";
 import { Await } from "./Await";
 
+export const metadata = { title: "Review" };
+
 export const dynamic = "force-dynamic";
 
 function ageFrom(bday: string | null | undefined): number | null {

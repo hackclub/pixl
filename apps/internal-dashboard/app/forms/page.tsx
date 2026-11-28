@@ -27,6 +27,8 @@ import {
   formatDateTime,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Forms" };
+
 export const dynamic = "force-dynamic";
 
 type Labels = Map<string, string>;

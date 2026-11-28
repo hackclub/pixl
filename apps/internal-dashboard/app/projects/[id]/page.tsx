@@ -53,6 +53,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Project" };
+
 export const dynamic = "force-dynamic";
 
 interface ReviewAuditRow {

@@ -17,6 +17,8 @@ import {
   formatDateTime,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Violations" };
+
 export const dynamic = "force-dynamic";
 
 const PER = 20;

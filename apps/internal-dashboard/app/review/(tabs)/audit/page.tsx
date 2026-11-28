@@ -26,6 +26,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Review audit" };
+
 export const dynamic = "force-dynamic";
 
 // Friendly labels for the structured audit-note sections (see buildAuditNote

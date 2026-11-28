@@ -2,6 +2,8 @@ import { requirePage } from "@/lib/guard";
 import { NotifyForm } from "@/app/_components/NotifyForm";
 import { Flash, PageHeader } from "@/app/_ui/ui";
 
+export const metadata = { title: "Notify" };
+
 export const dynamic = "force-dynamic";
 
 export default async function NotifyPage({

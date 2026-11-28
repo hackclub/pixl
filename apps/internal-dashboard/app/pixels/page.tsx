@@ -19,6 +19,8 @@ import {
   formatDateTime,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Pixels log" };
+
 export const dynamic = "force-dynamic";
 
 const PER = 25;

@@ -24,6 +24,8 @@ import {
 } from "@/app/_ui/ui";
 import PaginatedTable from "@/app/_ui/PaginatedTable";
 
+export const metadata = { title: "Referrals" };
+
 export const dynamic = "force-dynamic";
 
 const usd = (px: number) => `$${(px * config.economy.pixelValueUsd).toFixed(2)}`;

@@ -18,6 +18,8 @@ import {
   PageHeader,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Regional pricing" };
+
 export const dynamic = "force-dynamic";
 
 // One page, every region's price, sale and price source side by side, per
