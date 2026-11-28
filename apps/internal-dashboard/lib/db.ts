@@ -2191,6 +2191,36 @@ export async function listPixelTransactions(limit = 1000): Promise<PixelTxRow[]>
   return rows;
 }
 
+export interface PixelSourceRow {
+  reason: string;
+  amount: number;
+  count: number;
+}
+
+// Net and movement count per reason across one player's whole ledger. Grouped
+// in SQL so the player page can show an exact source overview without loading
+// a long transaction history. Returns [] if the ledger is unavailable, so the
+// page still renders.
+export async function pixelSourcesForUser(userId: string): Promise<PixelSourceRow[]> {
+  try {
+    const rows = await sql<{ reason: string; amount: string | number; count: string | number }[]>`
+      select reason,
+             coalesce(sum(amount), 0)::float8 as amount,
+             count(*)::int as count
+        from pixel_transactions
+       where user_id = ${userId}
+       group by reason`;
+    return rows.map((r) => ({
+      reason: String(r.reason ?? ""),
+      amount: Number(r.amount) || 0,
+      count: Number(r.count) || 0,
+    }));
+  } catch (e) {
+    console.error("pixelSourcesForUser", (e as Error).message);
+    return [];
+  }
+}
+
 export interface ReportContextLine {
   name: string;
   text: string;
@@ -2773,35 +2803,11 @@ export interface ShopOrderRow {
   item_flow?: boolean | null;
 }
 
-// Shop orders players placed with pixels, newest first. Player name + Slack are
-// resolved in a follow-up query so the team can reach out about delivery.
-export async function listShopOrders(
-  status?: string,
-  limit = 500,
-  opts: OrderSearchOptions & { search?: string } = {},
-): Promise<ShopOrderRow[]> {
-  let rows: ShopOrderRow[];
-  if (opts.search?.trim()) {
-    try {
-      rows = [...await searchShopOrders(status, opts.search, limit, opts)] as ShopOrderRow[];
-    } catch (e) {
-      console.error("searchShopOrders", e);
-      return [];
-    }
-  } else {
-    let q = db.from("shop_orders").select("*");
-    if (status === "flagged") q = q.not("flagged_at", "is", null);
-    else if (status) q = q.eq("status", status);
-    if (opts.stages?.length) q = q.in("status", opts.stages);
-    if (opts.claimedBySlack) q = q.eq("claimed_by_slack", opts.claimedBySlack);
-    const from = Math.max(0, opts.offset ?? 0);
-    const { data, error } = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, from + limit - 1);
-    if (error) {
-      console.error("listShopOrders", error.message);
-      return [];
-    }
-    rows = (data ?? []) as ShopOrderRow[];
-  }
+// Resolve the player name, Slack id and shop item metadata every order list
+// needs. Shared by the fulfillment queue and the player page so both render
+// the same row shape.
+async function hydrateShopOrderRows(rows: ShopOrderRow[]): Promise<ShopOrderRow[]> {
+  if (rows.length === 0) return rows;
   const ids = [...new Set(rows.map((r) => r.user_id))];
   const users = ids.length
     ? await db.from("users").select("id, display_name, real_name, slack_id").in("id", ids)
@@ -2842,6 +2848,56 @@ export async function listShopOrders(
     r.item_description = info?.description ?? null;
   }
   return rows;
+}
+
+// Shop orders players placed with pixels, newest first. Player name + Slack are
+// resolved in a follow-up query so the team can reach out about delivery.
+export async function listShopOrders(
+  status?: string,
+  limit = 500,
+  opts: OrderSearchOptions & { search?: string } = {},
+): Promise<ShopOrderRow[]> {
+  let rows: ShopOrderRow[];
+  if (opts.search?.trim()) {
+    try {
+      rows = [...await searchShopOrders(status, opts.search, limit, opts)] as ShopOrderRow[];
+    } catch (e) {
+      console.error("searchShopOrders", e);
+      return [];
+    }
+  } else {
+    let q = db.from("shop_orders").select("*");
+    if (status === "flagged") q = q.not("flagged_at", "is", null);
+    else if (status) q = q.eq("status", status);
+    if (opts.stages?.length) q = q.in("status", opts.stages);
+    if (opts.claimedBySlack) q = q.eq("claimed_by_slack", opts.claimedBySlack);
+    const from = Math.max(0, opts.offset ?? 0);
+    const { data, error } = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, from + limit - 1);
+    if (error) {
+      console.error("listShopOrders", error.message);
+      return [];
+    }
+    rows = (data ?? []) as ShopOrderRow[];
+  }
+  return hydrateShopOrderRows(rows);
+}
+
+// Every shop order one player placed, newest first, for the player page. The
+// player page already knows the buyer, but hydration keeps the row shape
+// identical to the fulfillment queue (item type, beacon lock, source URL).
+export async function listShopOrdersForUser(userId: string, limit = 100): Promise<ShopOrderRow[]> {
+  const { data, error } = await db
+    .from("shop_orders")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (error) {
+    console.error("listShopOrdersForUser", error.message);
+    return [];
+  }
+  return hydrateShopOrderRows((data ?? []) as ShopOrderRow[]);
 }
 
 // Orders that still need a real HCB card grant: grant-category or converted
