@@ -1,5 +1,6 @@
 import { requirePage } from "@/lib/guard";
 import { listPixelTransactions, totalWalletPixels } from "@/lib/db";
+import { PIXEL_REASON_LABEL } from "@/lib/pixelSources";
 import { config } from "@/app/_generated/config";
 import { PixelAdjustForm } from "@/app/_components/PixelAdjustForm";
 import {
@@ -24,17 +25,6 @@ export const metadata = { title: "Pixels log" };
 export const dynamic = "force-dynamic";
 
 const PER = 25;
-
-const REASON_LABEL: Record<string, string> = {
-  project_approved: "Project approved",
-  review_reverted: "Verdict reverted",
-  operation_blackout: "Operation Blackout",
-  operation_blackout_reverted: "Blackout reverted",
-  manual_deduction: "Manual deduction",
-  manual_grant: "Manual grant",
-  transfer_out: "Transfer sent",
-  transfer_in: "Transfer received",
-};
 
 const NOTE_REASONS = new Set(["manual_grant", "manual_deduction", "transfer_out", "transfer_in"]);
 
@@ -170,10 +160,10 @@ export default async function PixelsPage({
                     {note ? (
                       <>
                         <div className="font-bold">{note}</div>
-                        <div className="text-xs hc-muted">{REASON_LABEL[t.reason] ?? t.reason}</div>
+                        <div className="text-xs hc-muted">{PIXEL_REASON_LABEL[t.reason] ?? t.reason}</div>
                       </>
                     ) : (
-                      REASON_LABEL[t.reason] ?? (t.reason || <Muted>-</Muted>)
+                      PIXEL_REASON_LABEL[t.reason] ?? (t.reason || <Muted>-</Muted>)
                     )}
                   </td>
                   <td>

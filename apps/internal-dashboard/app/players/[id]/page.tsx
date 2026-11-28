@@ -1,7 +1,30 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { requirePage } from "@/lib/guard";
-import { banIsActive, getPlayer, listReportsAgainst, playerLabel } from "@/lib/db";
+import {
+  banIsActive,
+  getPlayer,
+  listReportsAgainst,
+  listShopOrdersForUser,
+  pixelSourcesForUser,
+  playerLabel,
+  type ProjectRow,
+  type ShopOrderRow,
+} from "@/lib/db";
+import { airtableRecordUrl, fetchSubmissionStates, type SubmissionLookup } from "@/lib/airtable";
+import { evaluateOrders } from "@/lib/eligibility/evidence";
+import type { EligibilityResult } from "@/lib/eligibility/engine";
+import { ELIGIBILITY_HINT, ELIGIBILITY_SHORT, ELIGIBILITY_TONE } from "@/lib/eligibility/format";
+import { isGrantOrder } from "@/lib/fulfillmentGrant";
+import {
+  ACTIVITY_FILTERS,
+  ACTIVITY_FILTER_LABEL,
+  modActionDisplay,
+  parseActivityFilter,
+  type ActivityFilter,
+} from "@/lib/modActionMeta";
+import { summarizePixelSources } from "@/lib/pixelSources";
+import { STAGE_LABEL, STAGE_TONE } from "@/app/fulfillment/shared";
 import { slackDmLink, slackHandle } from "@/lib/slack";
 import { isSafeUrl } from "@/lib/safeUrl";
 import {
@@ -22,6 +45,7 @@ import {
   EmptyRow,
   EmptyState,
   Flash,
+  LinkTabs,
   Mono,
   Muted,
   PageHeader,
@@ -52,25 +76,264 @@ async function SlackHandle({ id }: { id: string | null | undefined }) {
   return handle ? <>{handle}, </> : null;
 }
 
+// Per-order funding state is the expensive part of the orders card (project
+// evidence + a live Unified check), so each cell streams in behind Suspense
+// while the order list itself renders immediately.
+async function OrderFunding({
+  orderId,
+  funding,
+}: {
+  orderId: number;
+  funding: Promise<Map<number, EligibilityResult>>;
+}) {
+  const result = (await funding).get(orderId);
+  if (!result) return <Muted>-</Muted>;
+  return (
+    <span title={`${ELIGIBILITY_HINT[result.status]}. ${result.verificationSummary}`}>
+      <Badge tone={ELIGIBILITY_TONE[result.status]} outline>
+        {ELIGIBILITY_SHORT[result.status]}
+      </Badge>
+    </span>
+  );
+}
+
+function OrderDelivery({ order }: { order: ShopOrderRow }) {
+  if (order.status === "cancelled") return <Muted>Refunded</Muted>;
+  if (isGrantOrder(order)) {
+    if (order.status !== "done" || !isSafeUrl(order.hcb_link)) return <Muted>-</Muted>;
+    return (
+      <TextLink href={order.hcb_link} external>
+        HCB grant
+      </TextLink>
+    );
+  }
+  if ((order.status === "shipped" || order.status === "done") && order.tracking) {
+    return <Mono>{order.tracking}</Mono>;
+  }
+  return <Muted>-</Muted>;
+}
+
+function OrdersCard({
+  orders,
+  funding,
+  fulfillmentHref,
+}: {
+  orders: ShopOrderRow[];
+  funding: Promise<Map<number, EligibilityResult>>;
+  fulfillmentHref: string;
+}) {
+  return (
+    <Card padding="flush">
+      <CardHeader
+        title="Shop orders"
+        icon="package"
+        count={orders.length}
+        action={
+          <ButtonLink href={fulfillmentHref} variant="ghost" size="sm" icon="package">
+            Fulfillment
+          </ButtonLink>
+        }
+      />
+      {orders.length === 0 ? (
+        <EmptyState title="No shop orders yet" icon="package" />
+      ) : (
+        <Table headers={["Item", "Status", "Funding", "Pixels", "Placed", "Delivery"]}>
+          {orders.map((o) => (
+            <tr key={o.id}>
+              <td>
+                <TextLink href={`${fulfillmentHref}&order=${o.id}`} className="font-bold">
+                  {o.quantity > 1 ? `${o.quantity}x ` : ""}
+                  {o.item_name || "(item removed)"}
+                </TextLink>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <Muted className="text-xs">#{o.id}</Muted>
+                  {o.option && <Muted className="text-xs">{o.option}</Muted>}
+                  {isGrantOrder(o) && (
+                    <Badge tone="cyan" outline>
+                      Grant
+                    </Badge>
+                  )}
+                  {o.item_beacon_locked && (
+                    <Badge tone="yellow" outline>
+                      Beacon
+                    </Badge>
+                  )}
+                </div>
+              </td>
+              <td>
+                <Badge tone={STAGE_TONE[o.status] ?? "neutral"}>{STAGE_LABEL[o.status] ?? o.status}</Badge>
+                {o.flagged_at && (
+                  <div className="mt-1">
+                    <Badge tone="danger" outline>
+                      Over budget
+                    </Badge>
+                  </div>
+                )}
+              </td>
+              <td>
+                {o.status === "cancelled" ? (
+                  <Muted>-</Muted>
+                ) : (
+                  <Suspense fallback={<Muted>...</Muted>}>
+                    <OrderFunding orderId={o.id} funding={funding} />
+                  </Suspense>
+                )}
+              </td>
+              <td className="tabular-nums">{o.price.toLocaleString()} px</td>
+              <td className="whitespace-nowrap">{formatDate(o.created_at)}</td>
+              <td>
+                <OrderDelivery order={o} />
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+// Whether the project's staging record has actually been forwarded to Hack
+// Club's Unified YSWS database. A project only has a record here after it was
+// pushed to the Airtable staging base (see sendProjectToAirtable).
+async function ProjectUnifiedStatus({
+  recordId,
+  lookup,
+}: {
+  recordId: string;
+  lookup: Promise<Map<string, SubmissionLookup>>;
+}) {
+  const result = (await lookup).get(recordId);
+  const stagingUrl = airtableRecordUrl(recordId);
+  if (result?.kind === "found") {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <Badge tone={result.info.submitted ? "success" : "info"} outline>
+          {result.info.submitted ? "In Unified" : "Not in Unified"}
+        </Badge>
+        {stagingUrl && (
+          <TextLink href={stagingUrl} external className="text-xs">
+            Airtable
+          </TextLink>
+        )}
+      </span>
+    );
+  }
+  if (result?.kind === "missing") {
+    return (
+      <Badge tone="warning" outline>
+        Airtable record missing
+      </Badge>
+    );
+  }
+  const error = result && result.kind === "error" ? result.error : "Unified status unavailable";
+  return (
+    <span title={error}>
+      <Badge tone="warning" outline>
+        Unified status unavailable
+      </Badge>
+    </span>
+  );
+}
+
+function ProjectUnifiedBadge({
+  project,
+  lookup,
+}: {
+  project: ProjectRow;
+  lookup: Promise<Map<string, SubmissionLookup>>;
+}) {
+  if (project.airtable_record_id) {
+    return (
+      <Suspense
+        fallback={
+          <Badge tone="neutral" outline>
+            Checking Unified...
+          </Badge>
+        }
+      >
+        <ProjectUnifiedStatus recordId={project.airtable_record_id} lookup={lookup} />
+      </Suspense>
+    );
+  }
+  if (project.status === "approved") {
+    return (
+      <Badge tone="warning" outline>
+        Not sent to Airtable
+      </Badge>
+    );
+  }
+  return null;
+}
+
 export default async function PlayerPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; adjusted?: string; transferred?: string }>;
+  searchParams: Promise<{ error?: string; adjusted?: string; transferred?: string; log?: string }>;
 }) {
   const access = await requirePage("owner");
   // Every player action (warn, ban, notify, edit, delete) is owner-only.
   const owner = access.isOwner;
   const { id } = await params;
-  const { error, adjusted, transferred } = await searchParams;
-  const data = await getPlayer(id);
+  const { error, adjusted, transferred, log } = await searchParams;
+  const [data, orders, pixelSourceRows] = await Promise.all([
+    getPlayer(id),
+    listShopOrdersForUser(id),
+    owner ? pixelSourcesForUser(id) : Promise.resolve([]),
+  ]);
   if (!data) notFound();
   const { user, states, projects, violations, bans, actions } = data;
   const activeBan = bans.find(banIsActive) ?? null;
   const reports = owner ? await listReportsAgainst(id) : [];
   const openReports = reports.filter((r) => r.status === "open").length;
   const label = playerLabel(user, user.id);
+  const pixelSources = summarizePixelSources(pixelSourceRows);
+  const pixelMovements = pixelSources.reduce((sum, source) => sum + source.count, 0);
+  const logFilter = parseActivityFilter(log);
+  const logEntries = actions.map((action) => ({ action, display: modActionDisplay(action.action, action.actor) }));
+  const filteredLog = logFilter === "all"
+    ? logEntries
+    : logEntries.filter((entry) => entry.display.category === logFilter);
+  const openOrders = orders.filter(
+    (o) => o.status !== "done" && o.status !== "shipped" && o.status !== "cancelled",
+  ).length;
+  // Started now, awaited inside Suspense boundaries below.
+  const fundingOrders = orders.filter((o) => o.status !== "cancelled");
+  const funding = fundingOrders.length
+    ? evaluateOrders(fundingOrders, { liveAirtable: true }).catch((e) => {
+        console.error("player orders eligibility", (e as Error).message);
+        return new Map<number, EligibilityResult>();
+      })
+    : Promise.resolve(new Map<number, EligibilityResult>());
+  const unifiedLookup = fetchSubmissionStates(
+    projects
+      .map((p) => p.airtable_record_id)
+      .filter((recordId): recordId is string => recordId !== null),
+  ).catch((e) => {
+    console.error("player unified lookup", (e as Error).message);
+    return new Map<string, SubmissionLookup>();
+  });
+  const fulfillmentHref = user.slack_id
+    ? `/fulfillment?status=all&q=${encodeURIComponent(user.slack_id)}`
+    : "/fulfillment?status=all";
+  const logHref = (key: ActivityFilter) => {
+    const params = new URLSearchParams();
+    if (error) params.set("error", error);
+    if (adjusted) params.set("adjusted", adjusted);
+    if (transferred) params.set("transferred", transferred);
+    if (key !== "all") params.set("log", key);
+    const query = params.toString();
+    return query ? `/players/${user.id}?${query}` : `/players/${user.id}`;
+  };
+  const logTabs = ACTIVITY_FILTERS.map((key) => ({
+    key,
+    label: ACTIVITY_FILTER_LABEL[key],
+    href: logHref(key),
+    count: key === "all"
+      ? logEntries.length
+      : logEntries.filter((entry) => entry.display.category === key).length,
+  }));
 
   const pixels = Math.round((Number(user.pixels) || 0) * 100) / 100;
   const approvedHours =
@@ -124,6 +387,13 @@ export default async function PlayerPage({
         <Stat label="Pixels" value={fmt(pixels)} icon="purse-fill" tone="warning" href={`/pixels?user=${user.id}`} />
         <Stat label="Approved hours" value={`${fmt(approvedHours)}h`} icon="clock" />
         <Stat label="Projects" value={projects.length} icon="rep" />
+        <Stat
+          label="Shop orders"
+          value={orders.length}
+          icon="package"
+          tone={openOrders > 0 ? "warning" : undefined}
+          hint={openOrders > 0 ? `${openOrders} open` : undefined}
+        />
         <Stat label="Violations" value={violations.length} icon="important" tone={violations.length > 0 ? "warning" : undefined} />
         {owner && (
           <Stat
@@ -156,6 +426,33 @@ export default async function PlayerPage({
             <PixelAdjustForm player={{ id: user.id, name: label }} back={`/players/${user.id}`} />
             <PixelTransferForm player={{ id: user.id, name: label }} balance={pixels} back={`/players/${user.id}`} />
           </div>
+        </Card>
+      )}
+
+      {owner && pixelSources.length > 0 && (
+        <Card padding="flush">
+          <CardHeader title="Pixel sources" icon="pie-chart" />
+          <p className="px-4 pt-4 pb-3 text-sm hc-muted">
+            Net movements across {pixelMovements.toLocaleString()} ledger{" "}
+            {pixelMovements === 1 ? "entry" : "entries"}. Current balance: <strong>{fmt(pixels)} px</strong>.
+          </p>
+          <Table headers={["Source", "Net", "Movements"]}>
+            {pixelSources.map((source) => (
+              <tr key={source.key}>
+                <td className="font-bold">{source.label}</td>
+                <td>
+                  <span
+                    className="font-bold tabular-nums"
+                    style={{ color: source.amount >= 0 ? "var(--hc-green)" : "var(--hc-red)" }}
+                  >
+                    {source.amount >= 0 ? "+" : "-"}
+                    {fmt(Math.abs(source.amount))} px
+                  </span>
+                </td>
+                <td className="tabular-nums hc-muted">{source.count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </Table>
         </Card>
       )}
 
@@ -212,6 +509,7 @@ export default async function PlayerPage({
                   {p.status === "approved" && p.approved_hours != null && (
                     <Badge tone="warning">{fmt(Number(p.approved_hours))}h credited</Badge>
                   )}
+                  <ProjectUnifiedBadge project={p} lookup={unifiedLookup} />
                 </div>
                 {p.description && <div className="mt-1 break-words text-sm hc-muted">{p.description}</div>}
                 <div className="mt-1 flex flex-wrap gap-3 text-xs hc-muted">
@@ -233,6 +531,8 @@ export default async function PlayerPage({
           </ul>
         )}
       </Card>
+
+      <OrdersCard orders={orders} funding={funding} fulfillmentHref={fulfillmentHref} />
 
       {owner && (
         <Card padding="flush">
@@ -350,17 +650,30 @@ export default async function PlayerPage({
       </Card>
 
       <Card padding="flush">
-        <CardHeader title="Moderation log" icon="history" count={actions.length} />
-        {actions.length === 0 ? (
-          <EmptyState title="No moderation actions yet" icon="history" />
+        <CardHeader title="Activity log" icon="history" count={filteredLog.length} />
+        <LinkTabs active={logFilter} tabs={logTabs} />
+        {filteredLog.length === 0 ? (
+          <EmptyState
+            title={logFilter === "all" ? "No activity yet" : `No ${ACTIVITY_FILTER_LABEL[logFilter].toLowerCase()} activity`}
+            icon="history"
+          />
         ) : (
           <ul>
-            {actions.map((a) => (
+            {filteredLog.map(({ action: a, display }) => (
               <li key={a.id} className={`${ROW} flex flex-wrap items-baseline gap-3 text-sm`}>
-                <Badge>{a.action}</Badge>
+                <span title={a.action}>
+                  <Badge tone={display.tone}>{display.label}</Badge>
+                </span>
                 <span className="flex-1 break-words">{a.detail}</span>
                 <Muted className="text-xs">
-                  {a.actor}, <Mono>{formatDateTime(a.created_at)}</Mono>
+                  {display.system ? (
+                    <Badge tone="info" outline>
+                      Automated
+                    </Badge>
+                  ) : (
+                    a.actor || "-"
+                  )}
+                  , <Mono>{formatDateTime(a.created_at)}</Mono>
                 </Muted>
               </li>
             ))}
