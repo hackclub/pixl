@@ -210,7 +210,11 @@ export function grantCsv(rows: GrantExportRow[]): string {
         String(row.amountCents),
         csvCell(row.purpose),
         csvCell(row.instructions),
-        ...Array(GRANT_CSV_COLUMNS.length - 4).fill(""),
+        // Match HCB's template example explicitly rather than relying on
+        // blank-means-default for the two booleans.
+        "false", // one_time_use
+        "false", // pre_authorization_required
+        ...Array(GRANT_CSV_COLUMNS.length - 6).fill(""),
       ].join(","),
     );
   }

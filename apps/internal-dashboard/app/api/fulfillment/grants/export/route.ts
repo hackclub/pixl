@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { guardedRoute } from "@/lib/guard";
 import { grantCsv, selectGrantRows, type GrantExportRow } from "@/lib/grantExport";
-import { loadGrantExportFiltered, parseGrantScope } from "@/lib/grantExportData";
+import { loadGrantExport, loadGrantExportFiltered, parseGrantScope } from "@/lib/grantExportData";
+import { parseEligibilityFilter } from "@/lib/eligibility/format";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,15 @@ export const GET = guardedRoute("api.fulfillment.grants_export", "owner", async 
     if (Number.isSafeInteger(id) && id > 0) ids.add(id);
   }
 
-  const { rows } = await loadGrantExportFiltered(scope, url.searchParams.get("funding"));
+  // Only the filtered download needs the live funding evaluation. The plain
+  // CSV (and "Download selected") should stay a DB-only read: this route used
+  // to be fast before it learned about funding, and the live Airtable check
+  // makes it noticeably slow.
+  const rawFunding = url.searchParams.get("funding");
+  const funding = parseEligibilityFilter(rawFunding ?? "") ?? (rawFunding === "not_loaded" ? "not_loaded" : null);
+  const { rows } = funding
+    ? await loadGrantExportFiltered(scope, funding)
+    : await loadGrantExport(scope);
   if (rows.length === 0) return new NextResponse("No grant rows to export.", { status: 409 });
 
   const selected = ids.size > 0 ? selectGrantRows(rows, ids) : rows;

@@ -147,7 +147,8 @@ describe("grantCsv", () => {
       "email,amount_cents,purpose,instructions,one_time_use,pre_authorization_required,invite_message,merchant_lock,category_lock,keyword_lock,banned_merchants,banned_categories",
     );
     expect(row).toContain('"ada@example.com",1000,"Hardware Grant","For your PIXL shop order #1: Hardware Grant."');
-    expect(row.endsWith(",,,,,,,,")).toBe(true);
+    expect(row).toContain(",false,false,");
+    expect(row.endsWith(",,,,,,")).toBe(true);
     expect(csv.endsWith("\n")).toBe(true);
   });
 
