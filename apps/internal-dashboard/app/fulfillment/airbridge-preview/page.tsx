@@ -4,6 +4,8 @@ import { readAirbridgeCache } from "@/lib/eligibility/airbridgeCache";
 import { sql } from "@/lib/pgCompat";
 import { PageHeader, Callout, Card, CardHeader, Table, ButtonLink } from "@/app/_ui/ui";
 
+export const metadata = { title: "Airbridge preview" };
+
 export const dynamic = "force-dynamic";
 
 interface Row {

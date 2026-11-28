@@ -36,6 +36,8 @@ import {
 import { PixelAdjustForm } from "@/app/_components/PixelAdjustForm";
 import { PixelTransferForm } from "@/app/_components/PixelTransferForm";
 
+export const metadata = { title: "Player" };
+
 export const dynamic = "force-dynamic";
 
 const ROW = "border-b border-[var(--border)] px-4 py-3 last:border-b-0";

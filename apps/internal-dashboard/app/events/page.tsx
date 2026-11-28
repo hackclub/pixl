@@ -23,6 +23,8 @@ import {
 } from "@/app/_ui/ui";
 import Progress from "@/app/_ui/Progress";
 
+export const metadata = { title: "Events" };
+
 export const dynamic = "force-dynamic";
 
 type EventStatus = "live" | "upcoming" | "ended" | "stopped";

@@ -5,6 +5,8 @@ import { audit } from "@/lib/audit";
 import { canViewLabel } from "@/lib/fulfillmentAccess";
 import { PrintButton } from "./PrintButton";
 
+export const metadata = { title: "Shipping label" };
+
 export const dynamic = "force-dynamic";
 
 // A physical shipping label for orders that just get mailed in an envelope

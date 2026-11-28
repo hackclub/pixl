@@ -4,6 +4,8 @@ import { getAccess } from "@/lib/guard";
 import { getSession } from "@/lib/session";
 import { Button, Card } from "@/app/_ui/ui";
 
+export const metadata = { title: "Removed" };
+
 export const dynamic = "force-dynamic";
 
 export default async function RemovedPage() {

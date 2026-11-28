@@ -18,6 +18,8 @@ import {
   Textarea,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Trials & NPCs" };
+
 export const dynamic = "force-dynamic";
 
 // Trials and the NPCs who hand them out are edited together: a Trial-giver is

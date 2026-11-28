@@ -25,6 +25,8 @@ import {
   formatDate,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Projects" };
+
 export const dynamic = "force-dynamic";
 
 type Access = Parameters<typeof builderNameFor>[0];

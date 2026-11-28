@@ -42,6 +42,8 @@ import {
   type GlyphName,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Shop" };
+
 export const dynamic = "force-dynamic";
 
 const PER = 8;

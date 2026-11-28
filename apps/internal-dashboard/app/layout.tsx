@@ -20,7 +20,7 @@ import { buildNav } from "@/app/_ui/nav";
 import { Button, Icon, Mono } from "@/app/_ui/ui";
 
 export const metadata: Metadata = {
-  title: "Pixl",
+  title: { default: "Pixl · Staff dashboard", template: "%s · Pixl" },
   description: "The Pixl team's home for reviews, players, and pixels",
   // Internal tool: keep it out of search entirely. Deliberately not paired
   // with a robots.txt disallow, which would stop crawlers from ever seeing

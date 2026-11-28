@@ -25,7 +25,7 @@ export async function generateMetadata({
   const url = `${config.urls.site}/docs/${slug}`;
   const image = `${url}/og.png`;
   return {
-    title: `Pixl · ${doc.meta.title}`,
+    title: doc.meta.title,
     description: doc.meta.description,
     alternates: { canonical: url },
     openGraph: {

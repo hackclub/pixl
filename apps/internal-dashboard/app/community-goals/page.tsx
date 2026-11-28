@@ -16,6 +16,8 @@ import {
   formatDate,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Community goals" };
+
 export const dynamic = "force-dynamic";
 
 // Round-trips through parseRewards in app/actions.ts, which uses the same

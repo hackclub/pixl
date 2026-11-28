@@ -10,7 +10,7 @@ const SITE_URL = config.urls.site;
 const SITE_HOST = new URL(SITE_URL).host;
 
 export const metadata = {
-  title: "Pixl live stats",
+  title: "Live stats",
   description: "Ships, hours and pixels from the Pixl YSWS, live.",
 };
 

@@ -14,6 +14,8 @@ import {
   formatDate,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Ideas" };
+
 export const dynamic = "force-dynamic";
 
 export default async function IdeasPage({

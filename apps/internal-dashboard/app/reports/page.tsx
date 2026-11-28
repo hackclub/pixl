@@ -14,6 +14,8 @@ import {
 } from "@/app/_ui/ui";
 import { REPEAT_THRESHOLD, REPORT_STATUS_TONE, aiTone } from "./tones";
 
+export const metadata = { title: "Reports" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ReportsPage({

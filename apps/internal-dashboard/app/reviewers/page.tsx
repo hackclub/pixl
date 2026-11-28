@@ -30,6 +30,8 @@ import {
   formatDate,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Reviewers" };
+
 export const dynamic = "force-dynamic";
 
 const PER = 15;

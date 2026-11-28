@@ -4,6 +4,8 @@ import { slackHandles } from "@/lib/slack";
 import { ReviewTable } from "@/app/_components/ReviewTable";
 import { Card, CardHeader } from "@/app/_ui/ui";
 
+export const metadata = { title: "Reviewed" };
+
 export const dynamic = "force-dynamic";
 
 export default async function ReviewedPage() {

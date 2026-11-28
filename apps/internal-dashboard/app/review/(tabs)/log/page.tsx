@@ -7,6 +7,8 @@ import { Badge, Card, CardHeader, EmptyRow, Muted, Table, TextLink, formatDateTi
 
 import { reviewerPlayerId, reviewerPlayerIds } from "../reviewerLinks";
 
+export const metadata = { title: "Review log" };
+
 export const dynamic = "force-dynamic";
 
 function fmtSeconds(s: number): string {

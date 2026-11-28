@@ -11,6 +11,8 @@ import {
 } from "@/lib/endingScore";
 import { Badge, Card, CardHeader, EmptyRow, Muted, Stat, StatGrid, Table, formatDateTime } from "@/app/_ui/ui";
 
+export const metadata = { title: "Ending score" };
+
 export const dynamic = "force-dynamic";
 
 // Every verdict logged since the contest started, paged so a busy weekend never

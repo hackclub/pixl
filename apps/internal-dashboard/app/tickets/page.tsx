@@ -24,6 +24,8 @@ import {
 import { TicketsClient } from "./TicketsClient";
 import { TicketsActivityChart } from "./TicketsActivityChart";
 
+export const metadata = { title: "Tickets" };
+
 export const dynamic = "force-dynamic";
 
 // Streams in after the page: the health probe can take up to its 2s timeout

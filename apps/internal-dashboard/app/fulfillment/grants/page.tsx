@@ -34,6 +34,8 @@ import {
   buttonClass,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Grant CSV" };
+
 export const dynamic = "force-dynamic";
 
 const usd = (cents: number) =>

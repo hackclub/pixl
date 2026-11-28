@@ -57,6 +57,8 @@ import { SlackHandle } from "./SlackHandle";
 import { OrderList } from "./OrderList";
 import { OrderDetail } from "./OrderDetail";
 
+export const metadata = { title: "Fulfillment" };
+
 export const dynamic = "force-dynamic";
 
 const TAB_KEYS = ["pending", "claimed", "fulfilled", "cancelled", "flagged", "all", "leaderboard", "fulfillers"] as const;

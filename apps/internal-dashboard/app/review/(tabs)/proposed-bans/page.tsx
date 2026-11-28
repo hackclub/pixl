@@ -5,6 +5,8 @@ import { slackHandles } from "@/lib/slack";
 import { ReviewTable } from "@/app/_components/ReviewTable";
 import { Card, CardHeader } from "@/app/_ui/ui";
 
+export const metadata = { title: "Proposed bans" };
+
 export const dynamic = "force-dynamic";
 
 // Super-admin-only view of projects where a first-pass reviewer's verdict was

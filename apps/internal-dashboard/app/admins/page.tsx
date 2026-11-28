@@ -41,6 +41,8 @@ import {
   type GlyphName,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Team & roles" };
+
 export const dynamic = "force-dynamic";
 
 // The team page. Five roles exist (see lib/roles.ts):

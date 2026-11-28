@@ -1,6 +1,8 @@
 import { config } from "@/app/_generated/config";
 import { FormClient } from "./FormClient";
 
+export const metadata = { title: "Form" };
+
 // No OAuth identity step - see apps/server/src/routes/forms.ts's header
 // comment for why (HCA redirect URI wasn't available to register). The
 // submitter just types their own Slack id on the form now.

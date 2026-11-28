@@ -34,6 +34,8 @@ import {
   type Tone,
 } from "@/app/_ui/ui";
 
+export const metadata = { title: "Operations" };
+
 export const dynamic = "force-dynamic";
 
 const PER = 20;
