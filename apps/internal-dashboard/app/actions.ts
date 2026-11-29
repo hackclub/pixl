@@ -6200,7 +6200,8 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
       ? `Your "${order.item_name}" order shipped. Tracking: ${tracking}\n\n${showOffLineInApp}`
       : `Your "${order.item_name}" order is fulfilled.`,
   });
-  if (tracking) {
+  {
+    // Always tell the buyer it went out, with or without a tracking number.
     const { data: buyer } = await db
       .from("users")
       .select("slack_id")
@@ -6210,7 +6211,9 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
       try {
         await dmUser(
           buyer.slack_id,
-          `📦 Your "${order.item_name}" order shipped! Tracking number: ${tracking}\n\n${showOffLine}`,
+          tracking
+            ? `📦 Your "${order.item_name}" order shipped! Tracking number: ${tracking}\n\n${showOffLine}`
+            : `📦 Your "${order.item_name}" order was sent! There is no tracking number for this one, so keep an eye out for it.\n\n${showOffLine}`,
         );
       } catch (err) {
         console.error("fulfillOrder DM", err instanceof Error ? err.message : err);
