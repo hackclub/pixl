@@ -2876,7 +2876,7 @@ export const transferPlayerPixels = guardedAction(
       note: reason,
     });
     if (!result.ok) {
-      fail(
+      return fail(
         result.balance !== undefined
           ? `${fromName} only has ${result.balance} pixels, so ${amount} can't be transferred.`
           : result.error,
@@ -2904,7 +2904,14 @@ export const transferPlayerPixels = guardedAction(
     revalidatePath(`/players/${hereId}`);
     if (fromUserId !== hereId) revalidatePath(`/players/${fromUserId}`);
     if (toUserId !== hereId) revalidatePath(`/players/${toUserId}`);
-    redirect(flashPath(back, "transferred", `${amount} pixels moved from ${fromName} to ${toName}.`));
+    const px = (n: number) => `${(Number.isInteger(n) ? n : Math.round(n * 10) / 10).toLocaleString("en-US")} px`;
+    redirect(
+      flashPath(
+        back,
+        "transferred",
+        `${amount} pixels moved from ${fromName} (${px(result.fromBalance + amount)} → ${px(result.fromBalance)}) to ${toName} (${px(result.toBalance - amount)} → ${px(result.toBalance)}).`,
+      ),
+    );
   },
 );
 
@@ -4513,6 +4520,7 @@ export interface PlayerHit {
   id: string;
   name: string;
   hasSlack: boolean;
+  pixels: number;
 }
 
 // Typeahead for the notify page: find players by display name so an admin can
@@ -4522,7 +4530,7 @@ export const searchPlayers = guardedAction("searchPlayers", "owner", async (acce
   if (clean.length < 2) return [];
   const { data, error } = await db
     .from("users")
-    .select("id, display_name, real_name, slack_id")
+    .select("id, display_name, real_name, slack_id, pixels")
     .or(`display_name.ilike.${orValue(`%${clean}%`)},real_name.ilike.${orValue(`%${clean}%`)}`)
     .order("display_name", { ascending: true })
     .limit(8);
@@ -4534,6 +4542,7 @@ export const searchPlayers = guardedAction("searchPlayers", "owner", async (acce
     id: u.id as string,
     name: (u.real_name as string) || (u.display_name as string) || "(unnamed)",
     hasSlack: Boolean(u.slack_id),
+    pixels: Math.round((Number(u.pixels) || 0) * 100) / 100,
   }));
 });
 

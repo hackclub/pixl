@@ -8,6 +8,11 @@ import { PlayerPicker } from "./PlayerPicker";
 
 const PX_PER_DOLLAR = 1 / config.economy.pixelValueUsd;
 
+function fmtPx(n: number): string {
+  const rounded = Math.round(n * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toLocaleString("en-US") : rounded.toFixed(1)} px`;
+}
+
 // Owner-only player-to-player transfer. The current player can send pixels to
 // another player, or receive pixels from them; either way the other side is
 // picked with the same typeahead as the rest of the dashboard.
@@ -31,6 +36,30 @@ export function PixelTransferForm({
   const otherName = other?.name ?? "the other player";
   const fromName = direction === "out" ? player.name : otherName;
   const toName = direction === "out" ? otherName : player.name;
+
+  // Live old → new preview. The other player's balance comes from the
+  // typeahead hit, so treat it as a hint: the transfer action re-reads both
+  // wallets under a row lock before moving anything.
+  const previewAmount = validAmount ? Math.round(numeric) : 0;
+  const otherBalance = other?.pixels ?? null;
+  const senderBalance = direction === "out" ? balance : otherBalance;
+  const receiverBalance = direction === "out" ? otherBalance : balance;
+  const otherShort =
+    direction === "in" && previewAmount > 0 && otherBalance !== null && previewAmount > otherBalance;
+  const preview = [
+    {
+      key: "from",
+      name: fromName,
+      before: senderBalance,
+      after: senderBalance !== null && previewAmount > 0 ? senderBalance - previewAmount : null,
+    },
+    {
+      key: "to",
+      name: toName,
+      before: receiverBalance,
+      after: receiverBalance !== null && previewAmount > 0 ? receiverBalance + previewAmount : null,
+    },
+  ];
 
   return (
     <Details summary="Transfer pixels with another player">
@@ -103,23 +132,45 @@ export function PixelTransferForm({
           </div>
         </div>
 
+        <div className="flex flex-col gap-1.5">
+          <span className="hc-label">Balances</span>
+          {preview.map((row) => (
+            <div key={row.key} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+              <span className="font-bold">{row.name}</span>
+              {row.before === null ? (
+                <span className="hc-muted">Pick a player to see their balance.</span>
+              ) : (
+                <span className="tabular-nums">
+                  <span className="hc-muted">{fmtPx(row.before)}</span>
+                  {row.after !== null && (
+                    <>
+                      <span className="hc-muted"> → </span>
+                      <strong style={{ color: row.after < row.before ? "var(--hc-red)" : "var(--hc-green)" }}>
+                        {fmtPx(row.after)}
+                      </strong>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+
         <p className="hc-caption text-sm">
-          {direction === "out" ? (
-            <>
-              {player.name} has <strong>{balance}</strong> pixels. A transfer can&apos;t take the balance below zero.
-              Player-to-player transfers are logged in the pixel log and shown to both players.
-            </>
-          ) : (
-            <>
-              {player.name} has <strong>{balance}</strong> pixels. The pixels will come out of the other player&apos;s
-              balance, and both sides will be notified.
-            </>
-          )}
+          A transfer can&apos;t take the sending balance below zero. Player-to-player transfers are logged in the pixel
+          log and shown to both players.
         </p>
 
         {overBalance && (
           <p className="hc-caption text-sm" style={{ color: "var(--hc-red)" }}>
             That&apos;s more than {player.name} has.
+          </p>
+        )}
+
+        {otherShort && (
+          <p className="hc-caption text-sm" style={{ color: "var(--hc-red)" }}>
+            That&apos;s more than {otherName} had when you picked them. The transfer will fail unless their balance has
+            grown since.
           </p>
         )}
 

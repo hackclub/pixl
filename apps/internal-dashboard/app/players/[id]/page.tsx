@@ -424,7 +424,12 @@ export default async function PlayerPage({
           </p>
           <div className="flex flex-col gap-3">
             <PixelAdjustForm player={{ id: user.id, name: label }} back={`/players/${user.id}`} />
-            <PixelTransferForm player={{ id: user.id, name: label }} balance={pixels} back={`/players/${user.id}`} />
+            <PixelTransferForm
+              key={pixels}
+              player={{ id: user.id, name: label }}
+              balance={pixels}
+              back={`/players/${user.id}`}
+            />
           </div>
         </Card>
       )}
