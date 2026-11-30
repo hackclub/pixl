@@ -6131,9 +6131,10 @@ async function orderIsGrant(order: { item_id?: number | null; is_grant?: boolean
 }
 
 // One terminal step for an item: the fulfiller bought it, recorded the HCB
-// transaction and real cost, and optionally the tracking number. Claimed (or
-// a legacy ordered/credited order) goes straight to done - there is no separate
-// placed/credited/shipped/done ceremony and no "mark delivered" click.
+// transaction and real cost, and optionally delivery info (a tracking number,
+// an ETA, or a code). Claimed (or a legacy ordered/credited order) goes
+// straight to done - there is no separate placed/credited/shipped/done
+// ceremony and no "mark delivered" click.
 // settleItemFulfillment closes the order and pays the fulfiller atomically.
 export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
@@ -6146,8 +6147,8 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
   // Optional: where this was actually bought from. Kept on the item itself so
   // the next fulfiller sourcing the same item/region sees a known-working link.
   const sourceUrl = String(formData.get("sourceUrl") ?? "").trim().slice(0, 500);
-  // Optional: shipping is not a separate stage. If there is a number, record
-  // and DM it; grants, software and hand-delivered items simply have none.
+  // Optional: shipping is not a separate stage. If there is delivery info,
+  // record and DM it; grants, software and hand-delivered items simply have none.
   const tracking = String(formData.get("tracking") ?? "").trim().slice(0, 120);
   if (
     !hcbLink ||
@@ -6204,13 +6205,13 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
   const showOffLineInApp = "Show it off in #treasure-cove when it arrives, we'd love to see it! 🎉";
   await db.from("notifications").insert({
     user_id: order.user_id,
-    title: tracking ? "Order shipped! 📦" : "Order fulfilled! 📦",
+    title: tracking ? "Order update! 📦" : "Order fulfilled! 📦",
     body: tracking
-      ? `Your "${order.item_name}" order shipped. Tracking: ${tracking}\n\n${showOffLineInApp}`
+      ? `Delivery info for your "${order.item_name}" order: ${tracking}\n\n${showOffLineInApp}`
       : `Your "${order.item_name}" order is fulfilled.`,
   });
   {
-    // Always tell the buyer it went out, with or without a tracking number.
+    // Always tell the buyer it went out, with or without delivery info.
     const { data: buyer } = await db
       .from("users")
       .select("slack_id")
@@ -6221,15 +6222,15 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
         await dmUser(
           buyer.slack_id,
           tracking
-            ? `📦 Your "${order.item_name}" order shipped! Tracking number: ${tracking}\n\n${showOffLine}`
-            : `📦 Your "${order.item_name}" order was sent! There is no tracking number for this one, so keep an eye out for it.\n\n${showOffLine}`,
+            ? `📦 Update on your "${order.item_name}" order: ${tracking}\n\n${showOffLine}`
+            : `📦 Your "${order.item_name}" order was sent! There's no tracking for this one, so keep an eye out for it.\n\n${showOffLine}`,
         );
       } catch (err) {
         console.error("fulfillOrder DM", err instanceof Error ? err.message : err);
       }
     }
   }
-  await logOrderAction(id, "order_fulfilled", tracking ? `tracking ${tracking}` : "fulfilled without tracking", actorName(access), order);
+  await logOrderAction(id, "order_fulfilled", tracking ? `delivery info ${tracking}` : "fulfilled without delivery info", actorName(access), order);
 
   try {
     await dmUser(
@@ -6302,7 +6303,7 @@ async function completeGrant(
 }
 
 // Grant flow: claimed -> done in one step. A grant is sent by email as an HCB
-// grant invite, so there is no purchase, receipt or tracking number to collect.
+// grant invite, so there is no purchase, receipt or delivery info to collect.
 // The fulfiller pastes the HCB grant link and the amount; settleGrant (one
 // transaction) closes the order and pays the grant payout (2 pixels). The
 // buyer gets an in-app notification and a Pixo DM saying to check their email.
@@ -6606,7 +6607,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
 });
 
 // Corrects an already-claimed order's fulfillment paper trail - the HCB link,
-// actual cost, and tracking number - after the fact. Every other action here
+// actual cost, and delivery info - after the fact. Every other action here
 // only ever writes these once, at the stage they're first collected, and
 // stops being reachable once an order is done/cancelled; this is the one
 // escape hatch for fixing a typo'd link or a wrong cost after the fact,
@@ -6659,7 +6660,7 @@ export const updateOrderFulfillmentInfo = guardedAction("updateOrderFulfillmentI
   await logOrderAction(
     id,
     "order_info_corrected",
-    `HCB ${order.hcb_link || "(none)"} → ${hcbLink} , cost $${order.actual_cost_usd ?? "?"} → $${actualCostUsd} , tracking "${order.tracking || "(none)"}" → "${tracking || "(none)"}"${sourceUrl ? ` , source url → ${sourceUrl}` : ""}`,
+    `HCB ${order.hcb_link || "(none)"} → ${hcbLink} , cost $${order.actual_cost_usd ?? "?"} → $${actualCostUsd} , delivery info "${order.tracking || "(none)"}" → "${tracking || "(none)"}"${sourceUrl ? ` , source url → ${sourceUrl}` : ""}`,
     actorName(access),
   );
   revalidatePath("/fulfillment");

@@ -4,12 +4,12 @@ import { isGrantOrder } from "@/lib/fulfillmentGrant";
 import { ActionButton, Details, Field, Input, Muted, NativeSelect, Textarea } from "@/app/_ui/ui";
 import { orderBudgetUsd } from "./shared";
 
-// Corrects the HCB link / actual cost / tracking after the fact. Deliberately
+// Corrects the HCB link / actual cost / delivery info after the fact. Deliberately
 // not gated by `actionable`: a typo'd link or a wrong cost still needs fixing
 // once an order is done. Owner-only, same as updateOrderFulfillmentInfo.
 export function EditFulfillmentInfo({ order: o }: { order: ShopOrderRow }) {
   return (
-    <Details summary="Edit HCB link, cost, tracking or source URL">
+    <Details summary="Edit HCB link, cost, delivery info or source URL">
       <form action={updateOrderFulfillmentInfo} className="fw-order-action-form">
         <input type="hidden" name="id" value={o.id} />
         <div className="fw-order-action-fields">
@@ -26,7 +26,7 @@ export function EditFulfillmentInfo({ order: o }: { order: ShopOrderRow }) {
               defaultValue={o.actual_cost_usd !== null ? Number(o.actual_cost_usd) : undefined}
             />
           </Field>
-          <Field label="Tracking number" hint="Optional">
+          <Field label="Delivery info" hint="Optional; any delivery details">
             <Input name="tracking" maxLength={120} defaultValue={o.tracking} />
           </Field>
           <Field label="Bought from" hint="Saved onto the item for the next fulfiller">
@@ -90,7 +90,7 @@ function ConvertToGrant({ order: o }: { order: ShopOrderRow }) {
         size="sm"
         pendingLabel="Converting..."
         icon="send"
-        confirm="Switch this order to the grant flow? It skips the purchase, receipt and tracking steps: you just send the HCB grant to the buyer's email."
+        confirm="Switch this order to the grant flow? It skips the purchase, receipt and delivery info steps: you just send the HCB grant to the buyer's email."
       >
         Convert to grant
       </ActionButton>
@@ -147,7 +147,7 @@ export function UnfulfillControls({ order: o }: { order: ShopOrderRow }) {
             <Field label="Fulfill it again as" className="fw-order-action-field-wide">
               <NativeSelect name="flow" defaultValue={isGrantOrder(o) ? "grant" : "item"}>
                 <option value="grant">A grant (send a new HCB grant)</option>
-                <option value="item">A normal item purchase (HCB transaction, cost, tracking)</option>
+                <option value="item">A normal item purchase (HCB transaction, cost, delivery info)</option>
               </NativeSelect>
             </Field>
           )}
@@ -197,7 +197,7 @@ export function OrderActions({
     ) : null;
 
   // Fulfilled is terminal. shipped is a legacy terminal state from the old
-  // item pipeline (tracking already sent, payout already paid): nothing left
+  // item pipeline (delivery info already sent, payout already paid): nothing left
   // here, though owners can correct the record from the edit panel.
   if (o.status === "done" || o.status === "shipped") return null;
 
@@ -247,7 +247,7 @@ export function OrderActions({
   }
 
   // Grant flow: one form, then the order is done. No purchase, receipt or
-  // tracking number, the buyer gets an HCB grant invite by email.
+  // delivery info, the buyer gets an HCB grant invite by email.
   if (o.status === "claimed" && isGrantOrder(o)) {
     return (
       <div className="fw-order-action-stack">
@@ -279,7 +279,7 @@ export function OrderActions({
   }
 
   // Claimed items, and legacy ordered/credited orders, use the one terminal
-  // fulfillment form: HCB transaction + real cost, tracking optional. Saving it
+  // fulfillment form: HCB transaction + real cost, delivery info optional. Saving it
   // closes the order and pays the fulfiller; there is no separate done click.
   return (
     <div className="fw-order-action-stack">
@@ -307,8 +307,8 @@ export function OrderActions({
               placeholder={orderBudgetUsd(o)}
             />
           </Field>
-          <Field label="Tracking number" hint="Optional; DM'd to the buyer when provided" className="fw-order-action-field-wide">
-            <Input name="tracking" maxLength={120} defaultValue={o.tracking} placeholder="1Z... (optional)" />
+          <Field label="Delivery info" hint="Optional; delivery details, DM'd to the buyer when provided" className="fw-order-action-field-wide">
+            <Input name="tracking" maxLength={120} defaultValue={o.tracking} placeholder="ETA or delivery notes (optional)" />
           </Field>
           <Field label="Bought from" hint="Optional, saved onto the item" className="fw-order-action-field-wide">
             <Input

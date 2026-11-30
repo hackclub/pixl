@@ -138,7 +138,7 @@ export function OrderCard({ order: o }: { order: Order }) {
         </div>
       ) : (o.status === "shipped" || o.status === "done") && o.tracking ? (
         <div className={meta}>
-          Tracking <span className="font-mono text-ink">{o.tracking}</span>
+          Delivery info <span className="font-mono text-ink">{o.tracking}</span>
           <span className="text-muted"> · DM&apos;d to you</span>
         </div>
       ) : null}

@@ -214,7 +214,7 @@ export function OrderDetail({
   }
   const grant = isGrantOrder(o);
   if (!grant && (o.status === "shipped" || o.status === "done") && o.tracking) {
-    facts.push(["Tracking", <><Mono>{o.tracking}</Mono> <Muted>· DM&apos;d to buyer</Muted></>]);
+    facts.push(["Delivery info", <><Mono>{o.tracking}</Mono> <Muted>· DM&apos;d to buyer</Muted></>]);
   }
   if (o.status !== "pending" && o.status !== "cancelled" && o.hcb_link) {
     facts.push([grant && o.status === "done" ? "HCB grant" : "HCB", <SafeLink key="hcb" url={o.hcb_link} />]);
@@ -392,7 +392,7 @@ export function OrderDetail({
                         </span>
                       )}
                       {cost !== null && <span>Cost ${cost.toFixed(2)}</span>}
-                      {h.tracking && h.tracking !== h.hcb_link && <span>Tracking <Mono>{h.tracking}</Mono></span>}
+                      {h.tracking && h.tracking !== h.hcb_link && <span>Delivery info <Mono>{h.tracking}</Mono></span>}
                     </div>
                     <Callout tone="warning" icon="back">
                       <strong>Reopened by {h.unfulfilled_by || "an owner"}</strong>{" "}

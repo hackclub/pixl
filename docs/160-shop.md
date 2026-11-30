@@ -38,7 +38,7 @@ Your Orders page tracks each one:
 - **CLAIMED.** A fulfiller has picked it up but has not placed the purchase yet.
 - **ORDERED.** Fulfillment has ordered or packed it.
 - **PAID.** Payment confirmed on our end.
-- **SHIPPED.** In transit, with tracking attached.
+- **SHIPPED.** In transit, with delivery info attached.
 - **DELIVERED.** At your door.
 
 If something's out of stock or gets cancelled, your pixels come back automatically.
