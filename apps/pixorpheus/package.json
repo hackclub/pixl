@@ -19,7 +19,7 @@
     "axios": "^1.21.1",
     "express": "^5.2.1",
     "sharp": "^0.35.5",
-    "postgres": "^3.4.9"
+    "postgres": "^4.1.1"
   },
   "devDependencies": {
     "@slack/types": "^2.22.0",
