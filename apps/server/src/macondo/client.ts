@@ -1,3 +1,5 @@
+import { staleWhileRevalidate } from "./staleCache.js";
+
 const API_BASE = "https://macondo.hackclub.com/api";
 const CACHE_MS = 10 * 60_000;
 const MAX_PAGES = 100;
@@ -143,13 +145,12 @@ async function fetchExplorePage(cursor: number): Promise<ExplorePage | null> {
   };
 }
 
-let cache: { readonly at: number; readonly projects: readonly MacondoProject[] } | null = null;
-
-async function loadExploreProjects(): Promise<readonly MacondoProject[]> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.projects;
+// Crawls every explore page. Resolves to null when Macondo is unreachable so
+// the cache keeps the last good list instead of replacing it with nothing.
+async function crawlExploreProjects(): Promise<readonly MacondoProject[] | null> {
   const projects: MacondoProject[] = [];
   const firstPage = await fetchExplorePage(0);
-  if (!firstPage) return [];
+  if (!firstPage) return null;
   const firstProjects = firstPage.items.flatMap((item) => {
     const parsed = parseMacondoProject(item);
     return parsed === null ? [] : [parsed];
@@ -157,10 +158,7 @@ async function loadExploreProjects(): Promise<readonly MacondoProject[]> {
   projects.push(...firstProjects);
 
   const pageStep = firstPage.nextCursor;
-  if (pageStep === null || pageStep <= 0 || firstPage.items.length < pageStep) {
-    cache = { at: Date.now(), projects };
-    return projects;
-  }
+  if (pageStep === null || pageStep <= 0 || firstPage.items.length < pageStep) return projects;
 
   let cursor = pageStep;
   for (let page = 1; page < MAX_PAGES; page += PAGE_BATCH_SIZE) {
@@ -186,9 +184,16 @@ async function loadExploreProjects(): Promise<readonly MacondoProject[]> {
     if (reachedEnd) break;
     cursor += cursors.length * pageStep;
   }
-  cache = { at: Date.now(), projects };
   return projects;
 }
+
+// The full crawl takes several seconds, so player requests read through a
+// stale-while-revalidate cache and only the very first one waits for it.
+const loadExploreProjects = staleWhileRevalidate<readonly MacondoProject[]>({
+  load: crawlExploreProjects,
+  maxAgeMs: CACHE_MS,
+  empty: [],
+});
 
 export async function macondoProjectsForSlackId(
   slackId: string,
