@@ -19,6 +19,12 @@ describe("shopError", () => {
 });
 
 describe("server security codes", () => {
+  test("unsupported_country points to #pixl-help instead of a region switch", () => {
+    const msg = shopError("unsupported_country");
+    expect(msg).toContain("#pixl-help");
+    expect(msg).not.toContain("Switch your shop region");
+  });
+
   test("locked (beacon / trial gate on buy) explains how it unlocks", () => {
     expect(shopError("locked")).toContain("Beacon nomination or an approved Trial project");
   });

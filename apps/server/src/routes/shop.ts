@@ -38,18 +38,28 @@ const SHOP_REGIONS = ["US", "ASIA", "NORTH_AMERICA", "SOUTH_AMERICA", "EUROPE", 
 // guess for a player who's never picked a region themselves (see
 // /api/shop/region below) - anything unmapped falls back to US, same as
 // before this existed.
+//
+// Keep this list complete: an unmapped country silently becomes US, which
+// sends a non-US player to the US catalog (US-priced, US-shipping budgets).
+// Sanctioned destinations (IR, SY, KP, RU, BY) are left out on purpose -
+// whether we can ship there at all is a fulfillment call, not a mapping one.
 const COUNTRY_REGION: Record<string, string> = {
   IN: "INDIA",
-  US: "US",
+  // US + its territories (domestic USPS shipping)
+  US: "US", PR: "US", GU: "US", VI: "US", AS: "US", MP: "US",
   // North America (non-US) + Central America/Caribbean
   CA: "NORTH_AMERICA", MX: "NORTH_AMERICA", GT: "NORTH_AMERICA", HN: "NORTH_AMERICA",
   SV: "NORTH_AMERICA", NI: "NORTH_AMERICA", CR: "NORTH_AMERICA", PA: "NORTH_AMERICA",
   DO: "NORTH_AMERICA", JM: "NORTH_AMERICA", TT: "NORTH_AMERICA", BS: "NORTH_AMERICA",
-  BZ: "NORTH_AMERICA", CU: "NORTH_AMERICA",
+  BZ: "NORTH_AMERICA", CU: "NORTH_AMERICA", HT: "NORTH_AMERICA", BB: "NORTH_AMERICA",
+  LC: "NORTH_AMERICA", GD: "NORTH_AMERICA", VC: "NORTH_AMERICA", AG: "NORTH_AMERICA",
+  KN: "NORTH_AMERICA", DM: "NORTH_AMERICA", BM: "NORTH_AMERICA", KY: "NORTH_AMERICA",
+  AW: "NORTH_AMERICA", CW: "NORTH_AMERICA",
   // South America
   BR: "SOUTH_AMERICA", CO: "SOUTH_AMERICA", CL: "SOUTH_AMERICA", PE: "SOUTH_AMERICA",
   AR: "SOUTH_AMERICA", VE: "SOUTH_AMERICA", EC: "SOUTH_AMERICA", BO: "SOUTH_AMERICA",
   PY: "SOUTH_AMERICA", UY: "SOUTH_AMERICA", GY: "SOUTH_AMERICA", SR: "SOUTH_AMERICA",
+  GF: "SOUTH_AMERICA", FK: "SOUTH_AMERICA",
   // Europe (incl. UK, and Turkey by shipping convention)
   GB: "EUROPE", DE: "EUROPE", PL: "EUROPE", BE: "EUROPE", NL: "EUROPE", IT: "EUROPE",
   SK: "EUROPE", HU: "EUROPE", RO: "EUROPE", CZ: "EUROPE", ES: "EUROPE", SE: "EUROPE",
@@ -57,23 +67,45 @@ const COUNTRY_REGION: Record<string, string> = {
   LV: "EUROPE", RS: "EUROPE", HR: "EUROPE", AT: "EUROPE", DK: "EUROPE", FR: "EUROPE",
   IE: "EUROPE", CH: "EUROPE", LT: "EUROPE", EE: "EUROPE", SI: "EUROPE", LU: "EUROPE",
   MT: "EUROPE", CY: "EUROPE", IS: "EUROPE", UA: "EUROPE", TR: "EUROPE",
+  AL: "EUROPE", BA: "EUROPE", ME: "EUROPE", MD: "EUROPE", XK: "EUROPE", AD: "EUROPE",
+  MC: "EUROPE", SM: "EUROPE", LI: "EUROPE", VA: "EUROPE", GI: "EUROPE", FO: "EUROPE",
+  IM: "EUROPE", JE: "EUROPE", GG: "EUROPE",
   // Africa
   EG: "AFRICA", NG: "AFRICA", MA: "AFRICA", TN: "AFRICA", GH: "AFRICA", DZ: "AFRICA",
   ZA: "AFRICA", MU: "AFRICA", RE: "AFRICA", KE: "AFRICA", ET: "AFRICA", TZ: "AFRICA",
   UG: "AFRICA", ZM: "AFRICA", ZW: "AFRICA", SN: "AFRICA", CI: "AFRICA", CM: "AFRICA",
+  RW: "AFRICA", CD: "AFRICA", CG: "AFRICA", AO: "AFRICA", MZ: "AFRICA", BW: "AFRICA",
+  NA: "AFRICA", MW: "AFRICA", SD: "AFRICA", SS: "AFRICA", LY: "AFRICA", BJ: "AFRICA",
+  BF: "AFRICA", ML: "AFRICA", NE: "AFRICA", TG: "AFRICA", SL: "AFRICA", LR: "AFRICA",
+  GM: "AFRICA", GN: "AFRICA", GW: "AFRICA", MG: "AFRICA", SO: "AFRICA", ER: "AFRICA",
+  DJ: "AFRICA", CV: "AFRICA", GA: "AFRICA", GQ: "AFRICA", LS: "AFRICA", SZ: "AFRICA",
+  TD: "AFRICA", CF: "AFRICA", BI: "AFRICA", KM: "AFRICA", SC: "AFRICA", MR: "AFRICA",
+  ST: "AFRICA",
   // Asia + Middle East + Oceania (no dedicated bucket for the latter two)
   PK: "ASIA", PH: "ASIA", SG: "ASIA", BD: "BANGLADESH", ID: "ASIA", IL: "ASIA", AE: "ASIA",
   QA: "ASIA", MY: "ASIA", HK: "ASIA", VN: "ASIA", TW: "ASIA", NP: "ASIA", JP: "ASIA",
   KR: "ASIA", CN: "ASIA", TH: "ASIA", SA: "ASIA", KW: "ASIA", BH: "ASIA", OM: "ASIA",
   JO: "ASIA", LB: "ASIA", AU: "ASIA", NZ: "ASIA",
+  // Caucasus + Central Asia
+  AM: "ASIA", GE: "ASIA", AZ: "ASIA", KZ: "ASIA", UZ: "ASIA", KG: "ASIA", TJ: "ASIA",
+  TM: "ASIA", MN: "ASIA",
+  // rest of South/Southeast Asia + Middle East
+  LK: "ASIA", MV: "ASIA", BT: "ASIA", AF: "ASIA", MM: "ASIA", KH: "ASIA", LA: "ASIA",
+  BN: "ASIA", MO: "ASIA", TL: "ASIA", IQ: "ASIA", YE: "ASIA", PS: "ASIA",
+  // rest of Oceania
+  FJ: "ASIA", PG: "ASIA", NC: "ASIA", PF: "ASIA", WS: "ASIA", TO: "ASIA", VU: "ASIA",
+  SB: "ASIA",
 };
 
 export function regionMismatch(itemRegion: string, buyerRegion: string): boolean {
   return itemRegion !== buyerRegion;
 }
 
-export function regionForCountry(country: string): string {
-  return COUNTRY_REGION[country.trim().toUpperCase()] ?? "US";
+// Null for an empty or unmapped country. Never guess: a guess of US once
+// sent an Armenian player to the US catalog. Callers decide what null means
+// (the buy route refuses region-locked items, the catalog view shows US).
+export function regionForCountry(country: string): string | null {
+  return COUNTRY_REGION[country.trim().toUpperCase()] ?? null;
 }
 
 async function regionFor(userId: string): Promise<string> {
@@ -91,7 +123,11 @@ async function regionFor(userId: string): Promise<string> {
   if (row?.region_auto === false && row.region && SHOP_REGIONS.includes(row.region)) {
     return row.region;
   }
-  return regionForCountry(decryptPII(row?.address_country));
+  // Browsing only: a player with no address yet, or one we can't map, still
+  // needs a catalog to look at. Buying re-checks the address and refuses an
+  // unmapped country (see /api/shop/buy), so this display default never
+  // decides where anything ships.
+  return regionForCountry(decryptPII(row?.address_country)) ?? "US";
 }
 
 // Base columns plus unlock_xp (trophies), region and category. unlock_xp/
@@ -915,8 +951,14 @@ router.post("/api/shop/buy/:id", validate({ query: v.noQuery, params: params({ i
   const itemUnlockXp = Number((gateRow as { unlock_xp?: number } | null)?.unlock_xp ?? 0);
   // Review-locked items are one row for every region (see drizzle/0222).
   const reviewLocked = !!(gateRow as { review_locked?: boolean } | null)?.review_locked;
-  if (itemRegion && itemUnlockXp <= 0 && !reviewLocked && regionMismatch(itemRegion, buyerRegion))
-    return res.status(403).json({ ok: false, error: "wrong_region", region: buyerRegion, item_region: itemRegion });
+  if (itemRegion && itemUnlockXp <= 0 && !reviewLocked) {
+    // The address country isn't in COUNTRY_REGION: we don't know which
+    // catalog ships there, so a human has to look before anything is bought.
+    if (buyerRegion === null)
+      return res.status(403).json({ ok: false, error: "unsupported_country", item_region: itemRegion });
+    if (regionMismatch(itemRegion, buyerRegion))
+      return res.status(403).json({ ok: false, error: "wrong_region", region: buyerRegion, item_region: itemRegion });
+  }
   const gateIds = Array.isArray((gateRow as { unlock_trial_ids?: unknown[] } | null)?.unlock_trial_ids)
     ? ((gateRow as { unlock_trial_ids: unknown[] }).unlock_trial_ids).map(Number).filter((n) => Number.isFinite(n) && n > 0)
     : [];

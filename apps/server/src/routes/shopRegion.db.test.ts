@@ -221,6 +221,15 @@ if (!adminUrl) {
       expect(res.status).toBe(400);
       expect(res.body.error).toBe("address_required");
     });
+
+    test("an unmapped address country is refused, not treated as US", async () => {
+      // Even with a manual US pick, a country we can't map must not reach
+      // the US catalog's items (an Armenian player once did, via a US guess).
+      const user = await createUser({ country: "ZZ", region: "US", regionAuto: false });
+      const res = await buy(user, itemIds.us);
+      expect(res.status).toBe(403);
+      expect(res.body.error).toBe("unsupported_country");
+    });
   });
 
   describe("per-region sales", () => {
