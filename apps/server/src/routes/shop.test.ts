@@ -65,9 +65,19 @@ describe("regionForCountry", () => {
     expect(regionForCountry(" de ")).toBe("EUROPE");
   });
 
-  test("unmapped countries fall back to US", () => {
-    expect(regionForCountry("ZZ")).toBe("US");
-    expect(regionForCountry("")).toBe("US");
+  test("Caucasus and Central Asia map to ASIA, not the US fallback", () => {
+    // An Armenian player was sent to the US catalog because AM was unmapped.
+    for (const c of ["AM", "GE", "AZ", "KZ", "UZ", "LK"]) expect(regionForCountry(c)).toBe("ASIA");
+  });
+
+  test("US territories stay US", () => {
+    expect(regionForCountry("PR")).toBe("US");
+  });
+
+  test("unmapped or empty countries give null, never a US guess", () => {
+    expect(regionForCountry("ZZ")).toBeNull();
+    expect(regionForCountry("")).toBeNull();
+    expect(regionForCountry("IR")).toBeNull();
   });
 });
 

@@ -14,6 +14,9 @@ const BUY_ERRORS: Record<string, string> = {
   // approved Trial project.
   locked: "That item is still locked for you. It unlocks with a Beacon nomination or an approved Trial project.",
   wrong_region: "That item doesn't ship to your region.",
+  // 403 from buy: the country on the player's address isn't mapped to a
+  // shop region yet, so the server won't guess one.
+  unsupported_country: "We can't match the country on your address to a shop region yet. Ask in #pixl-help on the Hack Club Slack and we'll sort it out.",
   not_eligible: "Not yet, you haven't reached the XP for this trophy.",
 };
 
