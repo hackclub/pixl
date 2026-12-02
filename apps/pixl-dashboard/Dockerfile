@@ -38,6 +38,19 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# Scanner findings in this image, and the fixes:
+# - libzstd1 and passwd (Debian): pull the patched builds from the base's apt
+#   repo. --only-upgrade never installs anything new.
+# - tar, minimatch, glob: these are not app deps. They are bundled inside the
+#   npm CLI that ships with node:26-slim. The server runs with plain `node`,
+#   so npm, npx and corepack are dead weight here. Removing them drops the
+#   findings entirely instead of chasing bundled versions.
+RUN apt-get update \
+  && apt-get install -y --only-upgrade --no-install-recommends libzstd1 passwd \
+  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 # output: "standalone" (next.config.ts) traces the real runtime dependency
 # graph into .next/standalone as concrete files. In this monorepo the tracer
 # mirrors the workspace layout: .next/standalone/apps/pixl-dashboard/server.js

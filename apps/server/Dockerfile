@@ -19,6 +19,16 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+# Same runtime hardening as apps/pixl-dashboard/Dockerfile: patch the Debian
+# packages the scanner flags, and drop the npm CLI (and the tar/minimatch/glob
+# copies bundled inside it). The server runs with plain `node` and
+# `drizzle-kit` from node_modules, so npm, npx and corepack are not needed.
+RUN apt-get update \
+  && apt-get install -y --only-upgrade --no-install-recommends libzstd1 passwd \
+  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 # Full node_modules, not a production prune: drizzle-kit and drizzle-orm are
 # runtime deps here so `drizzle-kit migrate` can be run inside the pod, which is
 # the only place the cluster-internal Postgres host resolves.

@@ -30,6 +30,16 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 
+# Same runtime hardening as apps/pixl-dashboard/Dockerfile: patch the Debian
+# packages the scanner flags, and drop the npm CLI (and the tar/minimatch/glob
+# copies bundled inside it). The app runs with plain `node` against
+# node_modules/next, so npm, npx and corepack are not needed.
+RUN apt-get update \
+  && apt-get install -y --only-upgrade --no-install-recommends libzstd1 passwd \
+  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/public ./public

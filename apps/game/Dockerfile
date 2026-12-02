@@ -64,6 +64,12 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV SITE_ROOT=/srv/site
 
+# Patch the Debian packages the scanner flags (libzstd1, passwd). Runs as root,
+# before USER bun below. Same fix as apps/pixl-dashboard/Dockerfile.
+RUN apt-get update \
+  && apt-get install -y --only-upgrade --no-install-recommends libzstd1 passwd \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY --from=godot --chown=bun:bun /out /srv/site
 COPY --chown=bun:bun apps/game/serve.ts ./serve.ts
 

@@ -18,6 +18,12 @@
 FROM oven/bun:1.4.2
 WORKDIR /app
 
+# Patch the Debian packages the scanner flags (libzstd1, passwd). Runs as root,
+# before USER bun below. Same fix as apps/pixl-dashboard/Dockerfile.
+RUN apt-get update \
+  && apt-get install -y --only-upgrade --no-install-recommends libzstd1 passwd \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 
