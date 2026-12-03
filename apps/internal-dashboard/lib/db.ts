@@ -2866,10 +2866,6 @@ export interface ShopOrderRow {
   // when its item is in the grants category (migration 0245). is_grant still
   // wins; use isGrantOrder rather than reading this directly.
   item_flow?: boolean | null;
-  // A fulfiller converted this one order to the reimbursement flow (migration
-  // 0249): the buyer paid for it themselves and is paid back through HCB. Never
-  // a grant; use isReimbursementOrder in lib/fulfillmentGrant.ts.
-  is_reimbursement?: boolean | null;
 }
 
 // Resolve the player name, Slack id and shop item metadata every order list
@@ -2983,7 +2979,7 @@ export async function listGrantOrdersForExport(statuses: string[]): Promise<Shop
 export interface OrderUnfulfillmentRow {
   id: number;
   order_id: number;
-  fulfillment_kind: "grant" | "item" | "reimbursement";
+  fulfillment_kind: "grant" | "item";
   fulfilled_at: string | null;
   fulfilled_by: string;
   fulfilled_by_slack: string;
@@ -3012,7 +3008,7 @@ export async function listOrderUnfulfillments(orderId: number): Promise<OrderUnf
     return rows.map((r) => ({
       id: Number(r.id),
       order_id: Number(r.order_id),
-      fulfillment_kind: r.fulfillment_kind === "grant" ? "grant" : r.fulfillment_kind === "reimbursement" ? "reimbursement" : "item",
+      fulfillment_kind: r.fulfillment_kind === "grant" ? "grant" : "item",
       fulfilled_at: r.fulfilled_at ? new Date(r.fulfilled_at as string).toISOString() : null,
       fulfilled_by: String(r.fulfilled_by ?? ""),
       fulfilled_by_slack: String(r.fulfilled_by_slack ?? ""),

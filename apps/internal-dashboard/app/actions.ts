@@ -1,8 +1,8 @@
 "use server";
 
 import { claimOrderWithFunding, refreshCommitmentAmount } from "@/lib/eligibility/commit";
-import { releaseOrderClaim, settleGrant, settleItemFulfillment, settleReimbursement, unfulfillOrder as unfulfillOrderInDb } from "@/lib/fulfillmentShip";
-import { fulfillmentPayoutPixels, isGrantOrder, GRANT_FULFILLMENT_PAYOUT_PIXELS, REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS } from "@/lib/fulfillmentGrant";
+import { releaseOrderClaim, settleGrant, settleItemFulfillment, unfulfillOrder as unfulfillOrderInDb } from "@/lib/fulfillmentShip";
+import { fulfillmentPayoutPixels, isGrantOrder, GRANT_FULFILLMENT_PAYOUT_PIXELS } from "@/lib/fulfillmentGrant";
 import { manualShipsRefresh, shipsProvider } from "@/lib/eligibility/ships";
 import { FUNDING_ORDER_PREFIX } from "@/lib/eligibility/policy";
 import { revalidatePath } from "next/cache";
@@ -6116,17 +6116,15 @@ async function logOrderAction(
   await logModAction(userId, action, `order #${orderId} "${itemName}": ${detail}`, by);
 }
 
-// Flat pixel payout to whoever fulfils an order: 8 pixels for an item, 4 for a
-// grant, 6 for a reimbursement (fulfillmentPayoutPixels in
-// lib/fulfillmentGrant.ts). Credited by settleItemFulfillment / settleGrant /
-// settleReimbursement in lib/fulfillmentShip.ts.
+// Flat pixel payout to whoever fulfils an order: 6 pixels for an item, 2 for a
+// grant (fulfillmentPayoutPixels in lib/fulfillmentGrant.ts). Credited by
+// settleItemFulfillment / settleGrant in lib/fulfillmentShip.ts.
 
 // Whether an order uses the grant flow and payout: its item is in the grants
 // category, or a fulfiller converted this one order (shop_orders.is_grant).
 // An order pushed onto the normal item flow by an unfulfill (item_flow) is not
 // a grant unless it was also converted, exactly like isGrantOrder.
-async function orderIsGrant(order: { item_id?: number | null; is_grant?: boolean | null; item_flow?: boolean | null; is_reimbursement?: boolean | null }): Promise<boolean> {
-  if (order.is_reimbursement === true) return false;
+async function orderIsGrant(order: { item_id?: number | null; is_grant?: boolean | null; item_flow?: boolean | null }): Promise<boolean> {
   if (order.is_grant === true) return true;
   if (order.item_flow === true) return false;
   if (order.item_id == null) return false;
@@ -6166,9 +6164,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
   }
   const { data: order } = await db
     .from("shop_orders")
-    // select("*") so the item flow keeps working on a schema that doesn't have
-    // is_reimbursement yet (migration 0249); the guard below reads it if present.
-    .select("*")
+    .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
   const open = order?.status === "claimed" || order?.status === "ordered" || order?.status === "credited";
@@ -6180,10 +6176,6 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
   // post must not silently treat it as an item purchase.
   if (order.status === "claimed" && (await orderIsGrant(order))) {
     throw new Error("This order is a grant. Send the HCB grant instead.");
-  }
-  // Same for a reimbursement: it has its own one-step form.
-  if (order.is_reimbursement === true) {
-    throw new Error("This order is a reimbursement. Send the reimbursement instead.");
   }
   // Owners may fulfil their own order (upstream policy); everyone else cannot.
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
@@ -6260,7 +6252,7 @@ interface GrantOrderForSettlement {
 }
 
 // Shared finish line for both the order page and the Grant CSV. settleGrant
-// closes the order and pays the grant payout (4 pixels) atomically; then the
+// closes the order and pays the grant payout (2 pixels) atomically; then the
 // buyer is told to check their email and the payout DM goes to the fulfiller.
 async function completeGrant(
   access: AdminAccess,
@@ -6315,7 +6307,7 @@ async function completeGrant(
 // Grant flow: claimed -> done in one step. A grant is sent by email as an HCB
 // grant invite, so there is no purchase, receipt or delivery info to collect.
 // The fulfiller pastes the HCB grant link and the amount; settleGrant (one
-// transaction) closes the order and pays the grant payout (4 pixels). The
+// transaction) closes the order and pays the grant payout (2 pixels). The
 // buyer gets an in-app notification and a Pixo DM saying to check their email.
 export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
@@ -6585,8 +6577,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
   if (!Number.isSafeInteger(id) || id <= 0) return;
   const { data: order } = await db
     .from("shop_orders")
-    // select("*") so this works before migration 0249 adds is_reimbursement.
-    .select("*")
+    .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
   if (!order || (order.status !== "pending" && order.status !== "claimed")) {
@@ -6598,9 +6589,6 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
   }
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
-  }
-  if (order.is_reimbursement === true) {
-    throw new Error("This order is a reimbursement. Reopen it as a grant only after it is unfulfilled.");
   }
   if (await orderIsGrant(order)) {
     revalidatePath("/fulfillment");
@@ -6617,139 +6605,6 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
   if (error) throw new Error(error.message);
   if (!changed) { revalidatePath("/fulfillment"); return; }
   await logOrderAction(id, "order_converted_to_grant", "now uses the grant flow", actorName(access), order);
-  revalidatePath("/fulfillment");
-});
-
-// Shared finish line for a reimbursement. settleReimbursement closes the order
-// and pays the reimbursement payout (6 pixels) atomically; then the buyer is
-// told they were paid back and the payout DM goes to the fulfiller.
-async function completeReimbursement(
-  access: AdminAccess,
-  order: GrantOrderForSettlement,
-  hcbLink: string,
-  actualCostUsd: number,
-): Promise<boolean> {
-  const settled = await settleReimbursement(
-    order.id, hcbLink, actualCostUsd, access.session.slackId, actorName(access), REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS,
-    undefined, access.isOwner,
-  );
-  if (!settled) {
-    revalidatePath("/fulfillment");
-    return false;
-  }
-
-  if ((await refreshCommitmentAmount(order.id, { ships: shipsProvider() })) === "failed") {
-    await logOrderAction(order.id, "ledger_refresh_failed", "funding ledger amount could not be updated", actorName(access));
-  }
-  await db.from("notifications").insert({
-    user_id: order.user_id,
-    title: "Reimbursement sent! 💸",
-    body: `You were reimbursed for your "${order.item_name}" order.\n\nHCB: ${hcbLink}`,
-  });
-  const { data: buyer } = await db.from("users").select("slack_id").eq("id", order.user_id).maybeSingle();
-  if (buyer?.slack_id) {
-    try {
-      await dmUser(
-        buyer.slack_id,
-        `💸 You were reimbursed for your "${order.item_name}" order! Check HCB for the payment.\n\nHCB: ${hcbLink}`,
-      );
-    } catch (err) {
-      console.error("sendReimbursement DM", err instanceof Error ? err.message : err);
-    }
-  }
-  await logOrderAction(order.id, "reimbursement_sent", `reimbursement ${hcbLink} , amount $${actualCostUsd}`, actorName(access), order);
-
-  try {
-    await dmUser(
-      access.session.slackId,
-      `You earned ${REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS} pixels for reimbursing the "${settled.itemName}" order. Thanks for keeping orders moving!`,
-    );
-  } catch (err) {
-    console.error("sendReimbursement (fulfillment payout DM)", err instanceof Error ? err.message : err);
-  }
-  revalidatePath("/fulfillment");
-  return true;
-}
-
-// Reimbursement flow: claimed -> done in one step. The buyer paid for the thing
-// themselves, so there is nothing to buy, receipt or ship: the fulfiller pays
-// them back through HCB, then pastes the HCB link and the amount paid back.
-// settleReimbursement (one transaction) closes the order and pays the
-// reimbursement payout (6 pixels).
-export const sendReimbursement = guardedAction("sendReimbursement", "fulfiller", async (access, formData: FormData): Promise<void> => {
-  const id = Number(formData.get("id") ?? 0);
-  if (!Number.isSafeInteger(id) || id <= 0) return;
-  const hcbLink = String(formData.get("hcbLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
-  if (!hcbLink || !isSafeUrl(hcbLink) || !Number.isFinite(actualCostUsd) || actualCostUsd < 0) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  const { data: order } = await db
-    .from("shop_orders")
-    .select("user_id, item_name, status, claimed_by_slack, is_reimbursement")
-    .eq("id", id)
-    .maybeSingle();
-  if (!order || order.status !== "claimed" || !ownsOrder(access, order.claimed_by_slack as string)) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  if (order.is_reimbursement !== true) {
-    throw new Error("This order isn't a reimbursement. Convert it to a reimbursement first, or use the item flow.");
-  }
-  if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
-    throw new Error("You can't fulfill your own shop order.");
-  }
-  await completeReimbursement(
-    access,
-    { id, user_id: order.user_id as string, item_name: order.item_name as string },
-    hcbLink,
-    actualCostUsd,
-  );
-});
-
-// Turns one order into a reimbursement order (shop_orders.is_reimbursement) so
-// it uses the short reimbursement flow. Only while nothing has been bought yet
-// (pending or claimed); the claiming fulfiller or an owner can do it, and
-// anyone with fulfiller access can convert a pending order. It also sets
-// item_flow so a grants-category order is never read as a grant. Grant orders
-// can't be converted: they are already paid out through HCB grants.
-export const convertOrderToReimbursement = guardedAction("convertOrderToReimbursement", "fulfiller", async (access, formData: FormData): Promise<void> => {
-  const id = Number(formData.get("id") ?? 0);
-  if (!Number.isSafeInteger(id) || id <= 0) return;
-  const { data: order } = await db
-    .from("shop_orders")
-    .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow, is_reimbursement")
-    .eq("id", id)
-    .maybeSingle();
-  if (!order || (order.status !== "pending" && order.status !== "claimed")) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  if (order.status === "claimed" && !access.isOwner && !ownsOrder(access, order.claimed_by_slack as string)) {
-    throw new Error("Only the fulfiller who claimed this order can convert it.");
-  }
-  if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
-    throw new Error("You can't fulfill your own shop order.");
-  }
-  if (order.is_reimbursement === true) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  if (await orderIsGrant(order)) {
-    throw new Error("This order is a grant, so it can't be reimbursed.");
-  }
-  const { data: changed, error } = await db
-    .from("shop_orders")
-    .update({ is_reimbursement: true, is_grant: false, item_flow: true })
-    .eq("id", id)
-    .in("status", ["pending", "claimed"])
-    .eq("is_reimbursement", false)
-    .select("id")
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!changed) { revalidatePath("/fulfillment"); return; }
-  await logOrderAction(id, "order_converted_to_reimbursement", "now uses the reimbursement flow", actorName(access), order);
   revalidatePath("/fulfillment");
 });
 
@@ -6886,13 +6741,12 @@ export const cancelOrder = guardedAction("cancelOrder", "owner", async (access, 
 // its claimer's queue (or the New queue if it had none), the previous
 // fulfillment stays on file with the required reason, and the payout already
 // paid stays with the fulfiller. `flow` can move a grant-category order onto
-// the normal item flow for the retry when the replacement is bought directly,
-// or onto the reimbursement flow when the buyer paid for it themselves.
+// the normal item flow for the retry when the replacement is bought directly.
 export const unfulfillOrder = guardedAction("unfulfillOrder", "owner", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
   const flowValue = String(formData.get("flow") ?? "");
-  const flow = flowValue === "grant" || flowValue === "item" || flowValue === "reimbursement" ? flowValue : null;
+  const flow = flowValue === "grant" || flowValue === "item" ? flowValue : null;
   if (!Number.isSafeInteger(id) || id <= 0 || !reason) {
     revalidatePath("/fulfillment");
     return;

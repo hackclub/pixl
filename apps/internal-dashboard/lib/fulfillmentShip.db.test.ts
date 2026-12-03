@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import postgres from "postgres";
-import { releaseOrderClaim, settleGrant, settleItemFulfillment, settleReimbursement, settleShipment, unfulfillOrder } from "./fulfillmentShip";
+import { releaseOrderClaim, settleGrant, settleItemFulfillment, settleShipment, unfulfillOrder } from "./fulfillmentShip";
 
 const adminUrl = process.env.PIXL_TEST_DATABASE_URL;
 const suite = adminUrl ? describe : describe.skip;
@@ -30,7 +30,6 @@ suite("atomic fulfillment shipment", () => {
         tracking text, fulfillment_pixels_paid integer not null default 0,
         item_id bigint, is_grant boolean not null default false,
         item_flow boolean not null default false,
-        is_reimbursement boolean not null default false,
         ordered_at timestamptz, credited_at timestamptz, done_at timestamptz,
         hcb_link text, actual_cost_usd numeric
       );
@@ -295,73 +294,6 @@ suite("atomic fulfillment shipment", () => {
                (23, ${buyer}, 'Already shipped', 'shipped', 'UFULFILLER')`;
       expect(await settleItemFulfillment(22, { tracking: "", hcbLink: "https://hcb.example/tx/4", actualCostUsd: 9 }, "UFULFILLER", "Staff", 6, db)).not.toBeNull();
       expect(await settleItemFulfillment(23, { tracking: "", hcbLink: "https://hcb.example/tx/5", actualCostUsd: 9 }, "UFULFILLER", "Staff", 6, db)).toBeNull();
-    });
-  });
-
-  describe("reimbursements", () => {
-    test("two simultaneous sends close the reimbursement and pay exactly once", async () => {
-      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, is_reimbursement, item_flow)
-        values (60, ${buyer}, 'Dev Board', 'claimed', 'UFULFILLER', true, true)`;
-      const before = await db`select pixels from users where id = ${fulfiller}`;
-      const attempts = await Promise.all([
-        settleReimbursement(60, "https://hcb.example/tx/r1", 25, "UFULFILLER", "Staff", 6, db),
-        settleReimbursement(60, "https://hcb.example/tx/r2", 25, "UFULFILLER", "Staff", 6, db),
-      ]);
-      expect(attempts.filter(Boolean)).toHaveLength(1);
-      expect(attempts.filter((x) => x === null)).toHaveLength(1);
-      const [row] = await db`select status, hcb_link, tracking, actual_cost_usd, fulfillment_pixels_paid,
-        ordered_at, credited_at, shipped_at, done_at, fulfilled_at, fulfilled_by from shop_orders where id = 60`;
-      expect(row!.status).toBe("done");
-      expect(["https://hcb.example/tx/r1", "https://hcb.example/tx/r2"]).toContain(row!.hcb_link);
-      expect(row!.tracking).toBe("");
-      expect(Number(row!.actual_cost_usd)).toBe(25);
-      expect(Number(row!.fulfillment_pixels_paid)).toBe(6);
-      expect(row!.fulfilled_by).toBe("Staff");
-      for (const col of ["ordered_at", "credited_at", "shipped_at", "done_at", "fulfilled_at"]) expect(row![col]).not.toBeNull();
-      const after = await db`select pixels from users where id = ${fulfiller}`;
-      expect(Number(after[0]!.pixels) - Number(before[0]!.pixels)).toBe(6);
-    });
-
-    test("only a claimed reimbursement order can be settled", async () => {
-      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, is_reimbursement, item_flow)
-        values (61, ${buyer}, 'Pending', 'pending', 'UFULFILLER', true, true)`;
-      expect(await settleReimbursement(61, "https://hcb.example/tx/r3", 5, "UFULFILLER", "Staff", 6, db)).toBeNull();
-      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack)
-        values (62, ${buyer}, 'Plain item', 'claimed', 'UFULFILLER')`;
-      expect(await settleReimbursement(62, "https://hcb.example/tx/r4", 5, "UFULFILLER", "Staff", 6, db)).toBeNull();
-      const rows = await db`select status, fulfillment_pixels_paid from shop_orders where id in (61, 62) order by id`;
-      expect(rows.map((r) => r.status)).toEqual(["pending", "claimed"]);
-      expect(rows.map((r) => Number(r.fulfillment_pixels_paid))).toEqual([0, 0]);
-    });
-
-    test("refuses another fulfiller's claim and the fulfiller's own order, but an owner may fulfil their own", async () => {
-      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, is_reimbursement, item_flow)
-        values (63, ${buyer}, 'Other claim', 'claimed', 'UOTHER', true, true),
-               (64, ${fulfiller}, 'Own order', 'claimed', 'UFULFILLER', true, true)`;
-      expect(await settleReimbursement(63, "https://hcb.example/tx/r5", 5, "UFULFILLER", "Staff", 6, db)).toBeNull();
-      expect(await settleReimbursement(64, "https://hcb.example/tx/r6", 5, "UFULFILLER", "Staff", 6, db)).toBeNull();
-      expect(await settleReimbursement(64, "https://hcb.example/tx/r6", 5, "UFULFILLER", "Staff", 6, db, true)).not.toBeNull();
-    });
-
-    test("a done reimbursement can be reopened onto the item flow, and a grant onto the reimbursement flow", async () => {
-      const result = await unfulfillOrder(60, "Paid the wrong person", "Owner", "UOWNER", { flow: "item" }, db);
-      expect(result).toMatchObject({ status: "claimed", pixelsPaid: 6 });
-      let [row] = await db`select is_grant, item_flow, is_reimbursement, fulfillment_pixels_paid from shop_orders where id = 60`;
-      expect(row).toMatchObject({ is_grant: false, item_flow: true, is_reimbursement: false });
-      expect(Number(row!.fulfillment_pixels_paid)).toBe(6);
-      const [history] = await db`select fulfillment_kind, pixels_paid from shop_order_unfulfillments where order_id = 60`;
-      expect(history!.fulfillment_kind).toBe("reimbursement");
-      expect(Number(history!.pixels_paid)).toBe(6);
-
-      await db`insert into shop_items (id, category) values (103, 'grants') on conflict (id) do nothing`;
-      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id, is_grant,
-        hcb_link, fulfillment_pixels_paid)
-        values (65, ${buyer}, 'Hosting Grant', 'done', 'UFULFILLER', 103, true, 'https://hcb.example/grants/Y', 4)`;
-      expect(await unfulfillOrder(65, "Buyer paid it themselves", "Owner", "UOWNER", { flow: "reimbursement" }, db)).not.toBeNull();
-      [row] = await db`select is_grant, item_flow, is_reimbursement from shop_orders where id = 65`;
-      expect(row).toMatchObject({ is_grant: false, item_flow: true, is_reimbursement: true });
-      const [grantHistory] = await db`select fulfillment_kind from shop_order_unfulfillments where order_id = 65`;
-      expect(grantHistory!.fulfillment_kind).toBe("grant");
     });
   });
 

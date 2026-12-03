@@ -67,14 +67,12 @@ const ACTION_META: Record<string, ActionMeta> = {
   order_flag_cleared: { label: "Order flag cleared", category: "orders" },
   order_fulfilled: { label: "Order fulfilled", category: "orders" },
   order_converted_to_grant: { label: "Order converted to grant", category: "orders" },
-  order_converted_to_reimbursement: { label: "Order converted to reimbursement", category: "orders" },
   order_converted_to_item: { label: "Order converted to item", category: "orders" },
   order_reassigned: { label: "Order reassigned", category: "orders" },
   order_cancelled: { label: "Order cancelled", category: "orders", tone: "danger" },
   order_unfulfilled: { label: "Order reopened", category: "orders", tone: "warning" },
   order_info_corrected: { label: "Order details corrected", category: "orders" },
   grant_sent: { label: "Grant sent", category: "orders" },
-  reimbursement_sent: { label: "Reimbursement sent", category: "orders" },
   ledger_refresh_failed: { label: "Funding ledger refresh failed", category: "orders", tone: "danger" },
 
   // Pixels and payouts

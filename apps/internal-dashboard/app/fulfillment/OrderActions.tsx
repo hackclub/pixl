@@ -1,6 +1,6 @@
-import { cancelOrder, clearOrderFlag, claimOrder, convertOrderToGrant, convertOrderToReimbursement, flagOrderOverBudget, fulfillOrder, reassignOrder, sendGrant, sendReimbursement, unclaimOrder, unfulfillOrder, updateOrderFulfillmentInfo } from "@/app/actions";
+import { cancelOrder, clearOrderFlag, claimOrder, convertOrderToGrant, flagOrderOverBudget, fulfillOrder, reassignOrder, sendGrant, unclaimOrder, unfulfillOrder, updateOrderFulfillmentInfo } from "@/app/actions";
 import type { ShopOrderRow } from "@/lib/db";
-import { isGrantOrder, isReimbursementOrder } from "@/lib/fulfillmentGrant";
+import { isGrantOrder } from "@/lib/fulfillmentGrant";
 import { ActionButton, Details, Field, Input, Muted, NativeSelect, Textarea } from "@/app/_ui/ui";
 import { orderBudgetUsd } from "./shared";
 
@@ -98,25 +98,6 @@ function ConvertToGrant({ order: o }: { order: ShopOrderRow }) {
   );
 }
 
-// Switches one order to the short reimbursement flow. Only offered while
-// nothing has been bought yet, for orders the buyer paid for themselves.
-function ConvertToReimbursement({ order: o }: { order: ShopOrderRow }) {
-  return (
-    <form action={convertOrderToReimbursement}>
-      <input type="hidden" name="id" value={o.id} />
-      <ActionButton
-        variant="outline"
-        size="sm"
-        pendingLabel="Converting..."
-        icon="send"
-        confirm="Switch this order to the reimbursement flow? It skips the purchase, receipt and delivery info steps: you just pay the buyer back through HCB and paste the HCB link."
-      >
-        Convert to reimbursement
-      </ActionButton>
-    </form>
-  );
-}
-
 // Puts a claimed order back in the New queue. Only shown before anything was
 // bought: ordered/credited/shipped orders use cancel & refund or fulfillment.
 function UnclaimButton({ order: o }: { order: ShopOrderRow }) {
@@ -142,8 +123,7 @@ function UnclaimButton({ order: o }: { order: ShopOrderRow }) {
 // e.g. a grant that HCB cancelled and refunded.
 export function UnfulfillControls({ order: o }: { order: ShopOrderRow }) {
   if (o.status !== "done" && o.status !== "shipped") return null;
-  const reimbursement = isReimbursementOrder(o);
-  const grantShaped = Boolean(o.is_grant || o.item_flow || o.is_reimbursement || o.item_category === "grants");
+  const grantShaped = Boolean(o.is_grant || o.item_flow || o.item_category === "grants");
   return (
     <Details summary="Unfulfill and return it to the queue">
       <form action={unfulfillOrder} className="fw-order-action-form">
@@ -165,10 +145,9 @@ export function UnfulfillControls({ order: o }: { order: ShopOrderRow }) {
           </Field>
           {grantShaped && (
             <Field label="Fulfill it again as" className="fw-order-action-field-wide">
-              <NativeSelect name="flow" defaultValue={reimbursement ? "reimbursement" : isGrantOrder(o) ? "grant" : "item"}>
+              <NativeSelect name="flow" defaultValue={isGrantOrder(o) ? "grant" : "item"}>
                 <option value="grant">A grant (send a new HCB grant)</option>
                 <option value="item">A normal item purchase (HCB transaction, cost, delivery info)</option>
-                <option value="reimbursement">A reimbursement (pay the buyer back through HCB)</option>
               </NativeSelect>
             </Field>
           )}
@@ -258,11 +237,10 @@ export function OrderActions({
         <form action={claimOrder}>
           <input type="hidden" name="id" value={o.id} />
           <ActionButton pendingLabel="Claiming..." icon="member-add">
-            {isGrantOrder(o) ? "Claim grant" : isReimbursementOrder(o) ? "Claim reimbursement" : "Claim order"}
+            {isGrantOrder(o) ? "Claim grant" : "Claim order"}
           </ActionButton>
         </form>
-        {!isGrantOrder(o) && !isReimbursementOrder(o) && <ConvertToGrant order={o} />}
-        {!isGrantOrder(o) && !isReimbursementOrder(o) && <ConvertToReimbursement order={o} />}
+        {!isGrantOrder(o) && <ConvertToGrant order={o} />}
         {cancelForm}
       </div>
     );
@@ -289,38 +267,6 @@ export function OrderActions({
           <div className="fw-order-action-buttons">
             <ActionButton pendingLabel="Sending..." icon="send">
               Grant sent
-            </ActionButton>
-          </div>
-        </form>
-        <div className="flex flex-wrap items-center gap-2">
-          <UnclaimButton order={o} />
-          {cancelForm}
-        </div>
-      </div>
-    );
-  }
-
-  // Reimbursement flow: one form, then the order is done. Nothing to buy or
-  // ship, the fulfiller pays the buyer back through HCB.
-  if (o.status === "claimed" && isReimbursementOrder(o)) {
-    return (
-      <div className="fw-order-action-stack">
-        <Muted className="text-sm">
-          Pay the buyer back through HCB, then paste the HCB link here. The buyer is DM&apos;d that they were reimbursed.
-        </Muted>
-        <form action={sendReimbursement} className="fw-order-action-form">
-          <input type="hidden" name="id" value={o.id} />
-          <div className="fw-order-action-fields">
-            <Field label="HCB link" hint="The reimbursement you just sent" className="fw-order-action-field-wide">
-              <Input name="hcbLink" type="url" maxLength={300} required placeholder="https://hcb.hackclub.com/..." />
-            </Field>
-            <Field label="Amount ($)" hint="What the buyer was paid back">
-              <Input name="actualCostUsd" type="number" min="0" step="0.01" required defaultValue={orderBudgetUsd(o)} />
-            </Field>
-          </div>
-          <div className="fw-order-action-buttons">
-            <ActionButton pendingLabel="Sending..." icon="send">
-              Reimbursement sent
             </ActionButton>
           </div>
         </form>

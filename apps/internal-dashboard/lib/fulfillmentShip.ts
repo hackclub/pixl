@@ -181,68 +181,6 @@ export async function settleGrant(
   }) as Promise<ShipmentResult | null>;
 }
 
-// Reimbursements skip ordered/credited/shipped, like grants: the buyer paid
-// for the thing themselves, so one transaction takes a claimed reimbursement
-// order straight to done, stamps every stage at the same instant, records the
-// HCB reimbursement link and the amount paid back, and credits the fulfiller.
-// Same guarantees as settleGrant: the status transition, the wallet credit, the
-// ledger row and the payout stamp commit together or not at all.
-export async function settleReimbursement(
-  orderId: number,
-  hcbLink: string,
-  actualCostUsd: number,
-  fulfillerSlackId: string,
-  fulfillerName: string,
-  pixels: number,
-  client: typeof sql = sql,
-  // Owners may fulfil their own order; everyone else is refused below.
-  allowOwnOrder = false,
-): Promise<ShipmentResult | null> {
-  if (!Number.isSafeInteger(orderId) || orderId <= 0 ||
-      !Number.isSafeInteger(pixels) || pixels <= 0 ||
-      !Number.isFinite(actualCostUsd) || actualCostUsd < 0 ||
-      !fulfillerSlackId || !hcbLink) throw new Error("Invalid reimbursement settlement");
-
-  return client.begin(async (tx) => {
-    const fulfillers = await tx`select id from users where slack_id = ${fulfillerSlackId} for update`;
-    if (fulfillers.length !== 1) throw new Error("Fulfiller must have a Pixl player account before sending a reimbursement");
-
-    const paid = await tx`
-      update shop_orders as o
-      set status = 'done',
-          ordered_at = now(),
-          credited_at = now(),
-          shipped_at = now(),
-          done_at = now(),
-          fulfilled_at = now(),
-          fulfilled_by = ${fulfillerName},
-          tracking = '',
-          hcb_link = ${hcbLink},
-          actual_cost_usd = ${actualCostUsd},
-          fulfillment_pixels_paid = o.fulfillment_pixels_paid + ${pixels}
-      from users as buyer
-      where o.id = ${orderId}
-        and o.status = 'claimed'
-        and o.is_reimbursement
-        and o.claimed_by_slack = ${fulfillerSlackId}
-        and buyer.id = o.user_id
-        and (${allowOwnOrder} or buyer.slack_id is distinct from ${fulfillerSlackId})
-      returning o.user_id, o.item_name`;
-    if (!paid.length) return null;
-
-    const credited = await tx`
-      update users set pixels = pixels + ${pixels}
-      where id = ${fulfillers[0]!.id}
-      returning id`;
-    if (credited.length !== 1) throw new Error("Fulfiller wallet unavailable");
-
-    await tx`insert into pixel_transactions (user_id, project_id, amount, hours, reason, created_by)
-      values (${fulfillers[0]!.id}, null, ${pixels}, 0, 'fulfillment_payout', 'payout system')`;
-
-    return { userId: String(paid[0]!.user_id), itemName: String(paid[0]!.item_name) };
-  }) as Promise<ShipmentResult | null>;
-}
-
 // Releases a claimed order that has not been purchased or fulfilled yet.
 // The claimer or an owner can release it; the order goes back to `pending` and
 // its funding commitment is deleted in the same transaction, so the reservation
@@ -277,7 +215,7 @@ export async function releaseOrderClaim(
   }) as Promise<boolean>;
 }
 
-export type FulfillmentFlow = "grant" | "item" | "reimbursement";
+export type FulfillmentFlow = "grant" | "item";
 
 export interface UnfulfillResult {
   userId: string;
@@ -293,8 +231,7 @@ export interface UnfulfillResult {
 // start a fresh attempt without losing the record of the first one. The claim
 // is kept where there was one; a legacy order with no claimer goes back to the
 // New queue. `flow` optionally switches the order between the grant and normal
-// item flows (or onto the reimbursement flow) for the retry (e.g. a refunded
-// grant that is now bought directly).
+// item flows for the retry (e.g. a refunded grant that is now bought directly).
 //
 // The wallet payout and pixel_transactions row are intentionally untouched:
 // the fulfiller keeps what they were paid, and the next settlement adds to
@@ -318,7 +255,6 @@ export async function unfulfillOrder(
       select o.id, o.user_id, o.item_name, o.status, o.claimed_by, o.claimed_by_slack,
              o.fulfilled_at, o.fulfilled_by, o.hcb_link, o.tracking,
              o.actual_cost_usd, o.fulfillment_pixels_paid, o.is_grant, o.item_flow,
-             o.is_reimbursement,
              coalesce(i.category, '') as item_category,
              coalesce(o.fulfilled_at, o.done_at, o.shipped_at) as completed_at
         from shop_orders o
@@ -329,13 +265,10 @@ export async function unfulfillOrder(
     const o = rows[0];
     if (!o) return null;
 
-    // How the attempt being undone was completed. A reimbursement wins, then
-    // is_grant over item_flow, exactly like isGrantOrder in
-    // lib/fulfillmentGrant.ts.
+    // How the attempt being undone was completed. is_grant wins over item_flow,
+    // exactly like isGrantOrder in lib/fulfillmentGrant.ts.
     const kind: FulfillmentFlow =
-      o.is_reimbursement === true
-        ? "reimbursement"
-        : o.is_grant === true ? "grant" : o.item_flow === true ? "item" : o.item_category === "grants" ? "grant" : "item";
+      o.is_grant === true ? "grant" : o.item_flow === true ? "item" : o.item_category === "grants" ? "grant" : "item";
     const prior = await tx`
       select coalesce(sum(pixels_paid), 0)::int as paid
         from shop_order_unfulfillments
@@ -368,15 +301,12 @@ export async function unfulfillOrder(
           tracking = '',
           hcb_link = '',
           actual_cost_usd = null,
-          item_flow = case when ${flow}::text in ('item', 'reimbursement') then true
+          item_flow = case when ${flow}::text = 'item' then true
                            when ${flow}::text = 'grant' then false
                            else item_flow end,
           is_grant = case when ${flow}::text = 'grant' then true
-                          when ${flow}::text in ('item', 'reimbursement') then false
-                          else is_grant end,
-          is_reimbursement = case when ${flow}::text = 'reimbursement' then true
-                                  when ${flow}::text in ('item', 'grant') then false
-                                  else is_reimbursement end
+                          when ${flow}::text = 'item' then false
+                          else is_grant end
       where id = ${orderId}
         and status in ('done', 'shipped')
       returning user_id, item_name, status, claimed_by_slack`;
