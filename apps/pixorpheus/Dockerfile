@@ -15,7 +15,7 @@
 # the lockfile format matches), check `bun install --frozen-lockfile`, and
 # copy bun.lock back. CI verifies it stays in sync.
 
-FROM oven/bun:1.4.2
+FROM oven/bun:1.4.5
 WORKDIR /app
 
 # Patch the Debian packages the scanner flags (libzstd1, passwd). Runs as root,
