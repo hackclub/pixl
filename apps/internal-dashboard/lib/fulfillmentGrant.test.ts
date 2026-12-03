@@ -64,6 +64,13 @@ describe("grant actions wiring", () => {
     expect(helper).toContain("GRANT_FULFILLMENT_PAYOUT_PIXELS");
   });
 
+  test("a failed grant settlement releases the reservation it just made", () => {
+    const helper = src.slice(src.indexOf("async function settleGrantForOwner"), src.indexOf("// Owner follow-up"));
+    expect(helper).toContain("reserved = true");
+    expect(helper).toContain("if (!settled)");
+    expect(helper).toContain("releaseOrderClaim(orderId, access.session.slackId, false)");
+  });
+
   test("unclaimOrder releases only claimed orders and clears the funding commitment", () => {
     const b = body("unclaimOrder");
     expect(b).toContain('guardedAction("unclaimOrder", "fulfiller"');

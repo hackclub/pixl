@@ -183,6 +183,14 @@ suite("atomic fulfillment shipment", () => {
       expect(rows.filter((row) => row.status === "claimed")).toHaveLength(1);
     });
 
+    test("a legacy grant link stored in tracking still blocks reuse", async () => {
+      await db`insert into shop_orders (id, user_id, item_name, status, tracking, hcb_link)
+        values (24, ${buyer}, 'Old grant', 'done', 'https://hcb.example/grants/legacy', '')`;
+      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id)
+        values (25, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 100)`;
+      expect(await settleGrant(25, "https://hcb.example/grants/legacy", 10, "UFULFILLER", "Staff", 2, db)).toBeNull();
+    });
+
     test("an order converted with is_grant takes the grant flow too", async () => {
       await db`insert into shop_items (id, category) values (101, 'other')`;
       await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id, is_grant)

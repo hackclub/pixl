@@ -3032,8 +3032,13 @@ export async function listOrderUnfulfillments(orderId: number): Promise<OrderUnf
 // on a different order) can never be recorded twice. Throws on a database
 // failure: silently returning an empty list would make duplicates possible.
 export async function listUsedHcbGrantLinks(): Promise<string[]> {
-  const rows = await sql`select hcb_link from shop_orders where hcb_link like '%/grants/%'`;
-  return rows.map((row) => String(row.hcb_link ?? "")).filter((link) => link !== "");
+  // tracking is checked too: rows fulfilled before hcb_link existed stored the
+  // grant URL there, and re-importing one of those would pay twice.
+  const rows = await sql`
+    select hcb_link as link from shop_orders where hcb_link like '%/grants/%'
+    union
+    select tracking as link from shop_orders where tracking like '%/grants/%'`;
+  return rows.map((row) => String(row.link ?? "")).filter((link) => link !== "");
 }
 
 // A single order by id, for the shipping-label print page - same row shape

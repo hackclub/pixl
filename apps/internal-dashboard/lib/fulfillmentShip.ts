@@ -172,8 +172,8 @@ export async function settleGrant(
           select 1 from shop_items i where i.id = o.item_id and i.category = 'grants')))
         and not exists (
           select 1 from shop_orders as used
-          where used.hcb_link = ${grantLink}
-            and used.id <> o.id)
+          where used.id <> o.id
+            and (used.hcb_link = ${grantLink} or used.tracking = ${grantLink}))
       returning o.user_id, o.item_name`;
     if (!sent.length) return null;
 

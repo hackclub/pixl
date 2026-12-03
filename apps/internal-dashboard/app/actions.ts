@@ -6381,6 +6381,7 @@ async function settleGrantForOwner(
     return { ok: false, reason: "You can't fulfill your own shop order." };
   }
 
+  let reserved = false;
   if (order.status === "pending") {
     const outcome = await claimOrderWithFunding(
       { orderId, by: actorName(access), bySlack: access.session.slackId },
@@ -6393,6 +6394,7 @@ async function settleGrantForOwner(
       return { ok: false, reason: outcome.message };
     }
     if (outcome.kind !== "claimed") return { ok: false, reason: "Claim-only RPC is not installed." };
+    reserved = true;
     if (outcome.code === "claimed") {
       await logOrderAction(orderId, "order_reserved", `assigned from ${source}`, actorName(access), order);
     }
@@ -6405,7 +6407,20 @@ async function settleGrantForOwner(
     actualCostUsd,
     fulfillerDm,
   );
-  return settled ? { ok: true } : { ok: false, reason: "The order could not be settled; reload and try again." };
+  if (!settled) {
+    // We may have just reserved a pending order. Put it back in the queue so a
+    // failed settlement (duplicate link, lost race, transient DB error) does
+    // not leave it claimed with a commitment nobody is working on.
+    if (reserved) {
+      try {
+        await releaseOrderClaim(orderId, access.session.slackId, false);
+      } catch (err) {
+        console.error("settleGrantForOwner (release claim)", err instanceof Error ? err.message : err);
+      }
+    }
+    return { ok: false, reason: "The order could not be settled; reload and try again." };
+  }
+  return { ok: true };
 }
 
 // Owner follow-up to the Grant CSV: after uploading the file in HCB, paste the
