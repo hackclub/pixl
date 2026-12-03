@@ -199,29 +199,36 @@ export default async function FulfillmentPage({
   // every order this fulfiller has claimed that isn't done yet. Filtering the
   // default New tab instead would always be empty, since claimed orders
   // move to their own stage.
-  const loaded = !showingQueue ? [] : await listShopOrders(
-    mineOnly ? undefined : active === "all" ? undefined : active === "claimed" || active === "fulfilled" ? undefined : active,
-    pageSize + 1,
-    {
-      ...(mineOnly
-        ? { claimedBySlack: me, stages: CLAIMED_STAGES }
-        : active === "claimed"
-          ? { stages: CLAIMED_STAGES }
-          : active === "fulfilled"
-            ? { stages: FULFILLED_STAGES }
-            : {}),
-      search: query,
-      offset: pageIndex * pageSize,
-      viewerSlack: me,
-      allowPrivateNames: access.isOwner,
-    },
-  );
+  // The order list, the ships snapshot and the status counts are independent;
+  // fetch them together instead of one after another.
+  const [loaded, shipsView, counts] = await Promise.all([
+    !showingQueue
+      ? Promise.resolve([] as ShopOrderRow[])
+      : listShopOrders(
+          mineOnly ? undefined : active === "all" ? undefined : active === "claimed" || active === "fulfilled" ? undefined : active,
+          pageSize + 1,
+          {
+            ...(mineOnly
+              ? { claimedBySlack: me, stages: CLAIMED_STAGES }
+              : active === "claimed"
+                ? { stages: CLAIMED_STAGES }
+                : active === "fulfilled"
+                  ? { stages: FULFILLED_STAGES }
+                  : {}),
+            search: query,
+            offset: pageIndex * pageSize,
+            viewerSlack: me,
+            allowPrivateNames: access.isOwner,
+          },
+        ),
+    showingQueue ? shipsProvider().get() : Promise.resolve(null),
+    showingQueue ? shopOrderStatusCounts() : Promise.resolve(null),
+  ]);
   const hasNext = loaded.length > pageSize;
   if (hasNext) loaded.pop();
 
   const nameFor = (o: ShopOrderRow) => (canSeeBuyerDetails(o, access) ? o.player_name : o.player_display_name);
   let eligibility = new Map<number, EligibilityResult>();
-  const shipsView = showingQueue ? await shipsProvider().get() : null;
   if (showingQueue && loaded.length > 0) {
     try {
       eligibility = await evaluateOrders(loaded, { liveAirtable: true, ships: shipsView ?? undefined });
@@ -245,10 +252,10 @@ export default async function FulfillmentPage({
   const selected = orders.find((o) => Number(o.id) === requestedId) ?? orders[0] ?? null;
   const explicitSelection = selected !== null && Number(selected.id) === requestedId;
 
-  // The Airbridge source is already a local read model: avoid rerunning all
-  // project and funding queries for the selected row in the same request.
-  // Actual order claims recheck eligibility independently.
-  if (selected && process.env.FULFILLMENT_SHIPS_SOURCE !== "airbridge") {
+  // The batch above already evaluated every loaded order, including the
+  // selected one. Only retry that single order if the batch failed, instead of
+  // repeating all of its project/funding queries for every page load.
+  if (selected && !eligibility.has(Number(selected.id))) {
     try {
       const fresh = await evaluateOrders([selected], { liveAirtable: true, ships: shipsView ?? undefined });
       for (const [id, r] of fresh) eligibility.set(id, r);
@@ -257,17 +264,16 @@ export default async function FulfillmentPage({
     }
   }
 
-  const counts = showingQueue ? await shopOrderStatusCounts() : null;
-
   // Buyer PII is decrypted only for the selected order, gated by canSeeBuyerDetails.
+  // These four reads are independent; run them together.
   const selectedCanSee = selected ? canSeeBuyerDetails(selected, access) : false;
-  const [buyerDetails, buyerCountries] = await Promise.all([
+  const [buyerDetails, buyerCountries, history, economy] = await Promise.all([
     selected && selectedCanSee ? buyerDetailsByUserId([selected.user_id]) : Promise.resolve(new Map<string, BuyerDetails>()),
     selected && !selectedCanSee ? buyerCountriesByUserId([selected.user_id]) : Promise.resolve(new Map<string, string>()),
+    selected ? listOrderUnfulfillments(Number(selected.id)) : Promise.resolve([]),
+    // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
+    access.isOwner ? shopEconomySummary() : Promise.resolve(null),
   ]);
-  const history = selected ? await listOrderUnfulfillments(Number(selected.id)) : [];
-  // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
-  const economy = access.isOwner ? await shopEconomySummary() : null;
 
   const pipelineStages = counts ? [
     { key: "pending" as const, label: "New", count: counts.pending },

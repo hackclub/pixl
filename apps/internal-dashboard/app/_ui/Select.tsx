@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Icon from "@hackclub/icons";
+import Icon from "./Icon";
 
 export interface SelectOption {
   value: string;

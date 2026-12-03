@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition, type CSSProperties } from "react";
-import Icon from "@hackclub/icons";
+import Icon from "@/app/_ui/Icon";
 import { saveStaffSettings } from "@/app/actions";
 import { ReviewMacroEditor } from "@/app/_components/ReviewMacroEditor";
 import { Card, DescriptionList, Mono } from "@/app/_ui/ui";

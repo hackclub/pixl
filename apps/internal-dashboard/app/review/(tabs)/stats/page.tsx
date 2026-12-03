@@ -44,8 +44,14 @@ export default async function ReviewStatsPage({
   await requireGuidelinesAck(access);
   const { error: flashError, ok: flashOk } = await searchParams;
   const grant = await getReviewGrantView(access.session.slackId);
+  // Only the columns this board aggregates. audit_note is large and unused
+  // here, so selecting * used to ship thousands of long notes per load.
   const [{ data, error }, payoutTotals] = await Promise.all([
-    db.from("review_audits").select("*").order("created_at", { ascending: false }).limit(2000),
+    db
+      .from("review_audits")
+      .select("reviewer, verdict, approved_hours, total_seconds, created_at")
+      .order("created_at", { ascending: false })
+      .limit(2000),
     payoutTotalsBySlackId(),
   ]);
   if (error) console.error("review stats", error.message);

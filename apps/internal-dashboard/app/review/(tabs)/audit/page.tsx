@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { requirePage, requireGuidelinesAck } from "@/lib/guard";
 import { canSeeBuilderPII } from "@/lib/reviewAccess";
-import { db, listReviewAudits, type ReviewAuditRow } from "@/lib/db";
+import { listReviewAudits, reviewAuditCounts, type ReviewAuditRow } from "@/lib/db";
 import { parseAuditNote, type AuditHeader } from "@/lib/auditNote";
 import { slackIdFromLabel } from "@/lib/reviewStats";
 import {
@@ -72,18 +72,14 @@ function hoursLabel(value: number | string | null): string {
 
 // Every reviewer who ever wrote an audit, one entry per Slack id.
 async function listAuditReviewers(): Promise<{ slackId: string; name: string; reviews: number }[]> {
-  const { data, error } = await db.from("review_audits").select("reviewer").limit(50000);
-  if (error) {
-    console.error("listAuditReviewers", error.message);
-    return [];
-  }
+  const counts = await reviewAuditCounts();
   const byId = new Map<string, { slackId: string; name: string; reviews: number }>();
-  for (const r of (data ?? []) as { reviewer: string }[]) {
-    const slackId = slackIdFromLabel(r.reviewer ?? "");
+  for (const r of counts) {
+    const slackId = slackIdFromLabel(r.reviewer);
     if (!slackId) continue;
     const entry = byId.get(slackId);
-    if (entry) entry.reviews++;
-    else byId.set(slackId, { slackId, name: reviewerName(r.reviewer), reviews: 1 });
+    if (entry) entry.reviews += r.n;
+    else byId.set(slackId, { slackId, name: reviewerName(r.reviewer), reviews: r.n });
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 4900",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "icons:build": "bun run scripts/build-icon-sprite.ts"
   },
   "dependencies": {
     "@hackclub/icons": "^0.2.2",

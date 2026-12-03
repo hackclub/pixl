@@ -82,9 +82,16 @@ test("maxWaitMs returns without a slow lookup, which still lands in the cache", 
   expect(await slackHandle("U_SLOW")).toBe("@slow");
 });
 
-test("without maxWaitMs every handle is waited for", async () => {
+test("without maxWaitMs fast lookups all land", async () => {
   const handles = await slackHandles(["U_A", "U_B", null, undefined, "U_A"]);
   expect(handles.get("U_A")).toBe("@h-U_A");
   expect(handles.get("U_B")).toBe("@h-U_B");
   expect(handles.size).toBe(2);
+});
+
+test("cold lookups are capped per call so a long queue can't flood Slack", async () => {
+  const ids = Array.from({ length: 150 }, (_, i) => `U_CAP_${i}`);
+  const handles = await slackHandles(ids);
+  expect(calls.length).toBe(120);
+  expect(handles.size).toBe(120);
 });

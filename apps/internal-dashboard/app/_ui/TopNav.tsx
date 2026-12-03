@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import Icon from "@hackclub/icons";
+import Icon from "./Icon";
 import { glyphStyle } from "./glyphs";
 import { activeNavHref, type NavGroup, type NavItem, type NavModel } from "./nav";
 

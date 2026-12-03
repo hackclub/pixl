@@ -34,9 +34,19 @@ export const viewport = {
 };
 
 // Badge counts in the top bar. Each is best effort: a slow or failing count
-// must never take the whole dashboard down with it.
+// must never take the whole dashboard down with it. A short in-process cache
+// keeps them from re-running on every single navigation; badges being a few
+// seconds stale is fine, and it saves up to four queries per page load.
+const NAV_COUNTS_TTL_MS = 10_000;
+const navCountsCache = new Map<string, { at: number; value: Record<string, number> }>();
+const navCountsCacheOn = () => process.env.NODE_ENV === "production";
+
 async function navCounts(access: NonNullable<Awaited<ReturnType<typeof getAccess>>>) {
   const owner = access.isOwner;
+  const key = `${owner ? 1 : 0}${access.isReviewer ? 1 : 0}${access.isHelper ? 1 : 0}${access.isFulfiller ? 1 : 0}`;
+  const hit = navCountsCacheOn() ? navCountsCache.get(key) : undefined;
+  if (hit && Date.now() - hit.at < NAV_COUNTS_TTL_MS) return hit.value;
+
   const safe = async (fn: () => Promise<number>) => {
     try {
       return await fn();
@@ -51,7 +61,9 @@ async function navCounts(access: NonNullable<Awaited<ReturnType<typeof getAccess
     access.isHelper ? safe(countOpenTickets) : 0,
     access.isFulfiller ? safe(countPendingOrders) : 0,
   ]);
-  return { "/review": review, "/reports": reports, "/tickets": tickets, "/fulfillment": orders };
+  const value = { "/review": review, "/reports": reports, "/tickets": tickets, "/fulfillment": orders };
+  if (navCountsCacheOn()) navCountsCache.set(key, { at: Date.now(), value });
+  return value;
 }
 
 // Streams badges

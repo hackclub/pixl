@@ -37,8 +37,10 @@ export const metadata = { title: "Review" };
 export const dynamic = "force-dynamic";
 
 const PER = 15;
-// Cold lookup cap
-const HANDLE_WAIT_MS = 600;
+// Cold lookup cap. Handles are only a fallback when a player has no
+// display_name, so don't let a cold Slack cache hold the queue for long;
+// warmSlackHandles() below fills the rest in for the next page.
+const HANDLE_WAIT_MS = 250;
 
 export default async function ReviewListPage({
   searchParams,

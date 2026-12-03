@@ -33,6 +33,7 @@ import {
 import {
   db,
   getAdmin,
+  clearAccessFactsCache,
   listAdmins,
   ackGuidelines,
   playerLabel,
@@ -4596,6 +4597,7 @@ async function setTeamPerms(
     );
     if (error) throw new Error(error.message);
   }
+  clearAccessFactsCache(slackId);
   await recordTeamChange(
     access,
     slackId,

@@ -121,28 +121,46 @@ export async function slackHandle(id: string | null | undefined): Promise<string
   return fetchHandle(id);
 }
 
-// maxWaitMs caps cold waits
+// Handles are decorative (a fallback when a player has no display_name), so a
+// page must never wait on a cold workspace-wide lookup. Two bounds:
+//  - at most MAX_COLD_LOOKUPS uncached users.info calls per call, in input
+//    order (visible rows first), so a 500-row queue doesn't fire 500 requests
+//    and get rate limited;
+//  - a short wait, then return whatever resolved. The in-flight calls keep
+//    filling the cache for the next page.
+const DEFAULT_MAX_WAIT_MS = 500;
+const MAX_COLD_LOOKUPS = 120;
+
 export async function slackHandles(
   ids: (string | null | undefined)[],
   opts: { maxWaitMs?: number } = {},
 ): Promise<Map<string, string>> {
   const uniq = [...new Set(ids.filter((x): x is string => !!x))];
   const out = new Map<string, string>();
+  let coldBudget = MAX_COLD_LOOKUPS;
   const all = Promise.all(
     uniq.map(async (id) => {
+      const hit = idHandleCache.get(id);
+      const age = hit ? Date.now() - hit.at : Infinity;
+      if (hit && age < HANDLE_TTL) {
+        if (hit.handle) out.set(id, hit.handle);
+        return;
+      }
+      if (hit && age < HANDLE_STALE_MAX) {
+        void fetchHandle(id);
+        if (hit.handle) out.set(id, hit.handle);
+        return;
+      }
+      if (coldBudget-- <= 0) return;
       const h = await slackHandle(id);
       if (h) out.set(id, h);
     }),
   );
-  if (opts.maxWaitMs === undefined) {
-    await all;
-    return out;
-  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     all,
     new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, opts.maxWaitMs);
+      timer = setTimeout(resolve, opts.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
     }),
   ]);
   clearTimeout(timer);

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import Icon, { type GlyphName } from "@hackclub/icons";
+import type { GlyphName } from "@hackclub/icons";
+import Icon from "./Icon";
 import { glyphStyle } from "./glyphs";
 import type { NavModel } from "./nav";
 

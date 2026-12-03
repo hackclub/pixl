@@ -294,10 +294,24 @@ export async function getAdmin(slackId: string): Promise<AdminRow | null> {
   return (data as AdminRow) ?? null;
 }
 
-// One-query role lookup
-export async function getAccessFacts(
-  slackId: string,
-): Promise<{ permissions: string[] | null; isHelper: boolean; isFulfiller: boolean }> {
+// One-query role lookup. The root layout asks for this before rendering any
+// page, so a short in-process cache removes the database round trip on most
+// navigations. Team changes clear the affected entry immediately; a direct DB
+// edit (or a change made on another instance) can take up to the TTL to land.
+// Owners never depend on this cache: ADMIN_SLACK_IDS is read from the env.
+const ACCESS_FACTS_TTL_MS = 30_000;
+type AccessFacts = { permissions: string[] | null; isHelper: boolean; isFulfiller: boolean };
+const accessFactsCache = new Map<string, { at: number; value: AccessFacts }>();
+const accessFactsCacheOn = () => process.env.NODE_ENV === "production";
+
+export function clearAccessFactsCache(slackId?: string): void {
+  if (slackId) accessFactsCache.delete(slackId);
+  else accessFactsCache.clear();
+}
+
+export async function getAccessFacts(slackId: string): Promise<AccessFacts> {
+  const hit = accessFactsCacheOn() ? accessFactsCache.get(slackId) : undefined;
+  if (hit && Date.now() - hit.at < ACCESS_FACTS_TTL_MS) return hit.value;
   try {
     const rows = await sql`
       select
@@ -306,11 +320,13 @@ export async function getAccessFacts(
         exists(select 1 from fulfillers where slack_user_id = ${slackId}) as is_fulfiller
     `;
     const r = rows[0];
-    return {
+    const value = {
       permissions: (r?.permissions as string[] | null) ?? null,
       isHelper: !!r?.is_helper,
       isFulfiller: !!r?.is_fulfiller,
     };
+    if (accessFactsCacheOn()) accessFactsCache.set(slackId, { at: Date.now(), value });
+    return value;
   } catch (e) {
     console.error("getAccessFacts", (e as Error).message);
     return { permissions: null, isHelper: false, isFulfiller: false };
@@ -333,14 +349,25 @@ export async function getGuidelinesAck(slackId: string): Promise<number | null> 
 
 // Dashboard preferences for one staff member (theme, accent, confetti...).
 // Falls back to the defaults on any error, so a missing row or table can never
-// take the dashboard down.
+// take the dashboard down. The root layout reads this on every page, before
+// any page content can render, so a short in-process cache keeps the common
+// case at zero database round trips; saves clear the entry immediately.
+const STAFF_SETTINGS_TTL_MS = 60_000;
+const staffSettingsCache = new Map<string, { at: number; value: StaffSettings }>();
+// Keep dev honest: editing settings should show up immediately there.
+const settingsCacheOn = () => process.env.NODE_ENV === "production";
+
 export const getStaffSettings = cache(async (slackId: string): Promise<StaffSettings> => {
+  const hit = settingsCacheOn() ? staffSettingsCache.get(slackId) : undefined;
+  if (hit && Date.now() - hit.at < STAFF_SETTINGS_TTL_MS) return hit.value;
   const { data, error } = await db.from("staff_settings").select("settings").eq("slack_id", slackId).maybeSingle();
   if (error) {
     console.error("getStaffSettings", error.message);
     return DEFAULT_STAFF_SETTINGS;
   }
-  return parseStaffSettings((data as { settings: unknown } | null)?.settings);
+  const parsed = parseStaffSettings((data as { settings: unknown } | null)?.settings);
+  if (settingsCacheOn()) staffSettingsCache.set(slackId, { at: Date.now(), value: parsed });
+  return parsed;
 });
 
 export async function saveStaffSettingsRow(slackId: string, settings: StaffSettings): Promise<boolean> {
@@ -348,6 +375,7 @@ export async function saveStaffSettingsRow(slackId: string, settings: StaffSetti
     .from("staff_settings")
     .upsert({ slack_id: slackId, settings, updated_at: new Date().toISOString() }, { onConflict: "slack_id" });
   if (error) console.error("saveStaffSettings", error.message);
+  else staffSettingsCache.delete(slackId);
   return !error;
 }
 
@@ -480,56 +508,54 @@ export function banIsActive(b: BanRow): boolean {
   return new Date(b.expires_at).getTime() > Date.now();
 }
 
-async function count(table: string, filter?: (q: any) => any): Promise<number> {
-  let q = db.from(table).select("*", { count: "exact", head: true });
-  if (filter) q = filter(q);
-  const { count: n, error } = await q;
-  if (error) return 0;
-  return n ?? 0;
-}
-
+// One round trip instead of nine: these are all scalar subqueries over the
+// same connection, and the overview is the most-visited page in the dashboard.
 export async function getStats() {
   const now = new Date();
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
   const monthAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
   const todayStart = new Date(now);
   todayStart.setHours(0, 0, 0, 0);
-  const [
-    players,
-    projects,
-    violations,
-    violations7d,
-    activeBans,
-    playersToday,
-    playersWeek,
-    playersMonth,
-    projectsWeek,
-  ] = await Promise.all([
-    count("users"),
-    count("projects"),
-    count("violations"),
-    count("violations", (q) => q.gte("created_at", weekAgo)),
-    count("bans", (q) =>
-      q
-        .is("lifted_at", null)
-        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`),
-    ),
-    count("users", (q) => q.gte("created_at", todayStart.toISOString())),
-    count("users", (q) => q.gte("created_at", weekAgo)),
-    count("users", (q) => q.gte("created_at", monthAgo)),
-    count("projects", (q) => q.gte("created_at", weekAgo)),
-  ]);
-  return {
-    players,
-    projects,
-    violations,
-    violations7d,
-    activeBans,
-    playersToday,
-    playersWeek,
-    playersMonth,
-    projectsWeek,
-  };
+  try {
+    const rows = await sql`
+      select
+        (select count(*) from users)::int as players,
+        (select count(*) from projects)::int as projects,
+        (select count(*) from violations)::int as violations,
+        (select count(*) from violations where created_at >= ${weekAgo})::int as violations_7d,
+        (select count(*) from bans
+          where lifted_at is null and (expires_at is null or expires_at > now()))::int as active_bans,
+        (select count(*) from users where created_at >= ${todayStart.toISOString()})::int as players_today,
+        (select count(*) from users where created_at >= ${weekAgo})::int as players_week,
+        (select count(*) from users where created_at >= ${monthAgo})::int as players_month,
+        (select count(*) from projects where created_at >= ${weekAgo})::int as projects_week
+    `;
+    const r = rows[0] ?? {};
+    return {
+      players: Number(r.players) || 0,
+      projects: Number(r.projects) || 0,
+      violations: Number(r.violations) || 0,
+      violations7d: Number(r.violations_7d) || 0,
+      activeBans: Number(r.active_bans) || 0,
+      playersToday: Number(r.players_today) || 0,
+      playersWeek: Number(r.players_week) || 0,
+      playersMonth: Number(r.players_month) || 0,
+      projectsWeek: Number(r.projects_week) || 0,
+    };
+  } catch (e) {
+    console.error("getStats", (e as Error).message);
+    return {
+      players: 0,
+      projects: 0,
+      violations: 0,
+      violations7d: 0,
+      activeBans: 0,
+      playersToday: 0,
+      playersWeek: 0,
+      playersMonth: 0,
+      projectsWeek: 0,
+    };
+  }
 }
 
 export interface GrowthPoint {
@@ -538,63 +564,77 @@ export interface GrowthPoint {
   added: number;
 }
 
-async function fetchCreatedAts(table: string): Promise<string[]> {
-  const out: string[] = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await db
-      .from(table)
-      .select("created_at")
-      .order("created_at", { ascending: true })
-      .range(from, from + page - 1);
-    if (error) {
-      console.error("fetchCreatedAts", table, error.message);
-      break;
-    }
-    const rows = data ?? [];
-    for (const r of rows) out.push(r.created_at as string);
-    if (rows.length < page) break;
-  }
-  return out;
-}
-
-function bucketDaily(dates: string[], days: number): GrowthPoint[] {
+function emptyGrowthSeries(days: number): GrowthPoint[] {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
   const start = today.getTime() - (days - 1) * 86400_000;
-  const counts = new Map<string, number>();
-  let before = 0;
-  for (const iso of dates) {
-    if (new Date(iso).getTime() < start) {
-      before++;
-      continue;
-    }
-    const key = new Date(iso).toISOString().slice(0, 10);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const points: GrowthPoint[] = [];
-  let total = before;
-  for (let i = 0; i < days; i++) {
-    const key = new Date(start + i * 86400_000).toISOString().slice(0, 10);
-    const added = counts.get(key) ?? 0;
-    total += added;
-    points.push({ date: key, total, added });
-  }
-  return points;
+  return Array.from({ length: days }, (_, i) => ({
+    date: new Date(start + i * 86400_000).toISOString().slice(0, 10),
+    total: 0,
+    added: 0,
+  }));
 }
 
-export async function getGrowthSeries(days = 30) {
-  const [users, projects, violations] = await Promise.all([
-    fetchCreatedAts("users"),
-    fetchCreatedAts("projects"),
-    fetchCreatedAts("violations"),
-  ]);
-  return {
-    players: bucketDaily(users, days),
-    projects: bucketDaily(projects, days),
-    violations: bucketDaily(violations, days),
-  };
-}
+// Daily totals for all three series in one query. The old version paged every
+// created_at row out of Postgres (1000 at a time) and bucketed in JS; this
+// groups in the database, so only `days` rows come back per series.
+export const getGrowthSeries = cache(async (days = 30) => {
+  try {
+    const rows = (await sql`
+      with bounds as (
+        select ((now() at time zone 'utc')::date - ${days - 1}::int) as start_day,
+               (now() at time zone 'utc')::date as end_day
+      ),
+      days as (
+        select generate_series(b.start_day::timestamp, b.end_day::timestamp, interval '1 day')::date as day
+        from bounds b
+      ),
+      counts as (
+        select 'players'::text as kind, (created_at at time zone 'utc')::date as day, count(*)::int as added
+          from users group by 2
+        union all
+        select 'projects', (created_at at time zone 'utc')::date, count(*)::int
+          from projects group by 2
+        union all
+        select 'violations', (created_at at time zone 'utc')::date, count(*)::int
+          from violations group by 2
+      ),
+      prior as (
+        select c.kind, coalesce(sum(c.added), 0)::int as n
+        from counts c, bounds b
+        where c.day < b.start_day
+        group by c.kind
+      ),
+      grid as (
+        select k.kind, d.day
+        from (values ('players'), ('projects'), ('violations')) as k(kind)
+        cross join days d
+      )
+      select g.kind,
+             to_char(g.day, 'YYYY-MM-DD') as date,
+             coalesce(c.added, 0)::int as added,
+             (coalesce(p.n, 0) + sum(coalesce(c.added, 0)) over (partition by g.kind order by g.day))::int as total
+      from grid g
+      left join counts c on c.kind = g.kind and c.day = g.day
+      left join prior p on p.kind = g.kind
+      order by g.kind, g.day
+    `) as unknown as { kind: string; date: string; added: number; total: number }[];
+    const series = (kind: string) =>
+      rows
+        .filter((r) => r.kind === kind)
+        .map((r) => ({ date: r.date, total: Number(r.total), added: Number(r.added) }));
+    const players = series("players");
+    return {
+      players: players.length ? players : emptyGrowthSeries(days),
+      projects: series("projects"),
+      violations: series("violations"),
+    };
+  } catch (e) {
+    console.error("getGrowthSeries", (e as Error).message);
+    const zero = emptyGrowthSeries(days);
+    return { players: zero, projects: zero, violations: zero };
+  }
+});
 
 export interface ProjectWithUser extends ProjectRow {
   users?: Pick<UserRow, "id" | "display_name" | "real_name" | "slack_id" | "birthday"> | null;
@@ -1417,6 +1457,18 @@ export async function listReviewAuditsForProject(projectId: number): Promise<Rev
   return (data ?? []).map((r) => ({ ...(r as ReviewAuditRow), player_name: "", project_name: "" }));
 }
 
+// One row per reviewer label in review_audits, with how many audits they wrote.
+// The audit page used to pull 50,000 rows just to count distinct reviewers.
+export async function reviewAuditCounts(): Promise<{ reviewer: string; n: number }[]> {
+  try {
+    const rows = await sql`select reviewer, count(*)::int as n from review_audits group by reviewer`;
+    return rows.map((r) => ({ reviewer: String(r.reviewer ?? ""), n: Number(r.n) || 0 }));
+  } catch (e) {
+    console.error("reviewAuditCounts", (e as Error).message);
+    return [];
+  }
+}
+
 // House-style examples for the AI review draft (see generateAiReviewDraftAction
 // in app/actions.ts) - real reviewers' own technical-features/notes text from
 // projects that actually reached a final, credited approval (verdict exactly
@@ -1546,59 +1598,60 @@ export function auditFlags(a: {
   return flags;
 }
 
-// Audits store the reviewer as "Name (SLACKID)" , aggregate per slack id.
+// Audits store the reviewer as "Name (SLACKID)" , aggregate per slack id in
+// one query. This used to page every audit row out of Postgres.
 export async function reviewerStatsBySlackId(): Promise<Map<string, ReviewerStats>> {
-  const rows: {
-    reviewer: string;
-    verdict: string;
-    approved_hours: number | null;
-    total_seconds: number;
-    repo_opened: boolean;
-    created_at: string;
-  }[] = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await db
-      .from("review_audits")
-      .select("reviewer, verdict, approved_hours, total_seconds, repo_opened, created_at")
-      .order("created_at", { ascending: true })
-      .range(from, from + page - 1);
-    if (error) {
-      console.error("reviewerStatsBySlackId", error.message);
-      break;
+  try {
+    const rows = (await sql`
+      select
+        coalesce(substring(reviewer from '\\(([^)]+)\\)\\s*$'), reviewer) as key,
+        count(*)::int as reviews,
+        count(*) filter (where verdict = 'approved')::int as approved,
+        coalesce(sum(approved_hours) filter (where verdict = 'approved'), 0)::float8 as hours_approved,
+        count(*) filter (where verdict = 'first_pass_approved')::int as first_pass,
+        count(*) filter (where verdict = 'needs_changes')::int as needs_changes,
+        coalesce(sum(total_seconds) filter (where total_seconds > 0), 0)::float8 as timed_total,
+        count(*) filter (where total_seconds > 0)::int as timed_count,
+        count(*) filter (where repo_opened)::int as repo_opened,
+        count(*) filter (
+          where (total_seconds > 0 and total_seconds < 60)
+             or (verdict in ('approved', 'first_pass_approved') and not repo_opened)
+        )::int as flagged,
+        max(created_at) as last_review
+      from review_audits
+      group by 1
+    `) as unknown as {
+      key: string;
+      reviews: number;
+      approved: number;
+      hours_approved: number;
+      first_pass: number;
+      needs_changes: number;
+      timed_total: number;
+      timed_count: number;
+      repo_opened: number;
+      flagged: number;
+      last_review: string | Date | null;
+    }[];
+    const out = new Map<string, ReviewerStats>();
+    for (const r of rows) {
+      const s = emptyReviewerStats();
+      s.reviews = Number(r.reviews) || 0;
+      s.approved = Number(r.approved) || 0;
+      s.hoursApproved = Number(r.hours_approved) || 0;
+      s.firstPass = Number(r.first_pass) || 0;
+      s.needsChanges = Number(r.needs_changes) || 0;
+      s.avgSeconds = r.timed_count ? Math.round(Number(r.timed_total) / Number(r.timed_count)) : 0;
+      s.repoOpenRate = s.reviews > 0 ? Number(r.repo_opened) / s.reviews : 0;
+      s.flagged = Number(r.flagged) || 0;
+      s.lastReview = r.last_review ? new Date(r.last_review).toISOString() : null;
+      out.set(String(r.key), s);
     }
-    rows.push(...((data ?? []) as typeof rows));
-    if ((data ?? []).length < page) break;
+    return out;
+  } catch (e) {
+    console.error("reviewerStatsBySlackId", (e as Error).message);
+    return new Map();
   }
-
-  const out = new Map<string, ReviewerStats>();
-  const timed = new Map<string, { total: number; n: number; repoOpened: number }>();
-  for (const r of rows) {
-    const key = /\(([^)]+)\)\s*$/.exec(r.reviewer)?.[1] ?? r.reviewer;
-    const s = out.get(key) ?? emptyReviewerStats();
-    const t = timed.get(key) ?? { total: 0, n: 0, repoOpened: 0 };
-    s.reviews++;
-    if (r.verdict === "approved") {
-      s.approved++;
-      s.hoursApproved += Number(r.approved_hours) || 0;
-    } else if (r.verdict === "first_pass_approved") s.firstPass++;
-    else if (r.verdict === "needs_changes") s.needsChanges++;
-    if (r.total_seconds > 0) {
-      t.total += r.total_seconds;
-      t.n++;
-    }
-    if (r.repo_opened) t.repoOpened++;
-    if (auditFlags(r).length > 0) s.flagged++;
-    if (!s.lastReview || r.created_at > s.lastReview) s.lastReview = r.created_at;
-    out.set(key, s);
-    timed.set(key, t);
-  }
-  for (const [key, s] of out) {
-    const t = timed.get(key)!;
-    s.avgSeconds = t.n > 0 ? Math.round(t.total / t.n) : 0;
-    s.repoOpenRate = s.reviews > 0 ? t.repoOpened / s.reviews : 0;
-  }
-  return out;
 }
 
 export interface ReviewPayoutRow {
@@ -1857,75 +1910,83 @@ export interface PublicStats {
 }
 
 // Aggregates safe to show on the public stats page , nothing personal.
+// One aggregate query plus one grouped ships query; this used to page every
+// approved project, every user's pixels and every ship date out of Postgres.
 export async function publicStats(days = 30): Promise<PublicStats> {
-  const pagedAll = async <T>(build: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>): Promise<T[]> => {
-    const out: T[] = [];
-    const page = 1000;
-    for (let from = 0; ; from += page) {
-      const { data, error } = await build(from, from + page - 1);
-      if (error) {
-        console.error("publicStats paged", error.message);
-        break;
-      }
-      out.push(...((data ?? []) as T[]));
-      if ((data ?? []).length < page) break;
-    }
-    return out;
-  };
-
-  const [players, approvedProjects, inReview, reviews, hoursRows, pixelRows, shippedRows] =
-    await Promise.all([
-      count("users"),
-      count("projects", (q) => q.eq("status", "approved").is("banned_at", null)),
-      count("projects", (q) =>
-        q
-          .in("status", ["shipped", "fraud_review", "second_review"])
-          .is("archived_at", null)
-          .is("rejected_at", null)
-          .is("banned_at", null),
-      ),
-      count("review_audits"),
-      pagedAll<{ approved_hours: number | null; hackatime_seconds: number | null }>((a, b) =>
-        db
-          .from("projects")
-          .select("approved_hours, hackatime_seconds")
-          .eq("status", "approved")
-          .is("banned_at", null)
-          .range(a, b),
-      ),
-      pagedAll<{ pixels: number }>((a, b) => db.from("users").select("pixels").range(a, b)),
-      pagedAll<{ shipped_at: string }>((a, b) =>
-        db
-          .from("projects")
-          .select("shipped_at")
-          .not("shipped_at", "is", null)
-          .order("shipped_at", { ascending: true })
-          .range(a, b),
-      ),
+  const zero = (): PublicStats => ({
+    players: 0,
+    approvedProjects: 0,
+    inReview: 0,
+    totalHours: 0,
+    pixelsCirculating: 0,
+    reviews: 0,
+    shipsSeries: [],
+  });
+  try {
+    const [metrics, ships] = await Promise.all([
+      sql`
+        select
+          (select count(*) from users)::int as players,
+          (select count(*) from projects
+            where status = 'approved' and banned_at is null)::int as approved_projects,
+          (select count(*) from projects
+            where status in ('shipped', 'fraud_review', 'second_review')
+              and archived_at is null and rejected_at is null and banned_at is null)::int as in_review,
+          (select count(*) from review_audits)::int as reviews,
+          (select coalesce(sum(
+            case when approved_hours is not null then approved_hours
+                 else coalesce(hackatime_seconds, 0) / 3600 end
+          ), 0) from projects
+            where status = 'approved' and banned_at is null)::float8 as total_hours,
+          (select coalesce(sum(pixels), 0) from users)::float8 as pixels
+      `,
+      sql`
+        with bounds as (
+          select ((now() at time zone 'utc')::date - ${days - 1}::int) as start_day,
+                 (now() at time zone 'utc')::date as end_day
+        ),
+        days as (
+          select generate_series(b.start_day::timestamp, b.end_day::timestamp, interval '1 day')::date as day
+          from bounds b
+        ),
+        daily as (
+          select (shipped_at at time zone 'utc')::date as day, count(*)::int as added
+          from projects
+          where shipped_at is not null
+          group by 1
+        ),
+        prior as (
+          select coalesce(sum(d.added), 0)::int as n
+          from daily d, bounds b
+          where d.day < b.start_day
+        )
+        select to_char(days.day, 'YYYY-MM-DD') as date,
+               coalesce(daily.added, 0)::int as added,
+               (prior.n + sum(coalesce(daily.added, 0)) over (order by days.day))::int as total
+        from days
+        cross join prior
+        left join daily on daily.day = days.day
+        order by days.day
+      `,
     ]);
-
-  const totalHours =
-    Math.round(
-      hoursRows.reduce((s, p) => {
-        const h =
-          p.approved_hours != null
-            ? Number(p.approved_hours)
-            : (Number(p.hackatime_seconds) || 0) / 3600;
-        return s + (Number.isFinite(h) ? h : 0);
-      }, 0) * 10,
-    ) / 10;
-  const pixelsCirculating = Math.round(
-    pixelRows.reduce((s, u) => s + (Number(u.pixels) || 0), 0),
-  );
-  return {
-    players,
-    approvedProjects,
-    inReview,
-    totalHours,
-    pixelsCirculating,
-    reviews,
-    shipsSeries: bucketDaily(shippedRows.map((r) => r.shipped_at), days),
-  };
+    const m = (metrics[0] ?? {}) as Record<string, number | string>;
+    return {
+      players: Number(m.players) || 0,
+      approvedProjects: Number(m.approved_projects) || 0,
+      inReview: Number(m.in_review) || 0,
+      reviews: Number(m.reviews) || 0,
+      totalHours: Math.round((Number(m.total_hours) || 0) * 10) / 10,
+      pixelsCirculating: Math.round(Number(m.pixels) || 0),
+      shipsSeries: (ships as unknown as { date: string; added: number; total: number }[]).map((r) => ({
+        date: r.date,
+        added: Number(r.added) || 0,
+        total: Number(r.total) || 0,
+      })),
+    };
+  } catch (e) {
+    console.error("publicStats", (e as Error).message);
+    return zero();
+  }
 }
 
 export interface GalleryProject {
@@ -2380,11 +2441,13 @@ export async function addHelper(slackId: string): Promise<void> {
     .from("helpers")
     .upsert({ slack_user_id: slackId }, { onConflict: "slack_user_id" });
   if (error) console.error("addHelper", error.message);
+  clearAccessFactsCache(slackId);
 }
 
 export async function removeHelper(slackId: string): Promise<void> {
   const { error } = await db.from("helpers").delete().eq("slack_user_id", slackId);
   if (error) console.error("removeHelper", error.message);
+  clearAccessFactsCache(slackId);
 }
 
 // Fulfillers work the shop-order queue. Same shape as the `helpers` table,
@@ -2434,11 +2497,13 @@ export async function addFulfiller(slackId: string): Promise<void> {
     .from("fulfillers")
     .upsert({ slack_user_id: slackId }, { onConflict: "slack_user_id" });
   if (error) console.error("addFulfiller", error.message);
+  clearAccessFactsCache(slackId);
 }
 
 export async function removeFulfiller(slackId: string): Promise<void> {
   const { error } = await db.from("fulfillers").delete().eq("slack_user_id", slackId);
   if (error) console.error("removeFulfiller", error.message);
+  clearAccessFactsCache(slackId);
 }
 
 export interface FulfillerStats {
@@ -3499,6 +3564,22 @@ export async function getProject(id: number) {
   };
 }
 
+// Only the columns the projects table renders. select("*") here shipped every
+// project's full description/AI/funding fields for up to 500 rows.
+const PROJECT_LIST_COLUMNS = [
+  "id",
+  "user_id",
+  "name",
+  "description",
+  "status",
+  "is_peak",
+  "archived_at",
+  "repo_url",
+  "demo_url",
+  "hackatime_projects",
+  "created_at",
+].join(", ");
+
 export async function listProjects(
   query?: string,
   opts: { archived?: boolean; includeArchived?: boolean } = {},
@@ -3506,7 +3587,7 @@ export async function listProjects(
   const base = () => {
     let q = db
       .from("projects")
-      .select("*, users(id, display_name, real_name, slack_id)")
+      .select(`${PROJECT_LIST_COLUMNS}, users(id, display_name, real_name, slack_id)`)
       .order("created_at", { ascending: false })
       .limit(500);
     // archived: only archived. includeArchived: both. default: only active.
@@ -3530,6 +3611,23 @@ export async function listProjects(
   const exact = (byId.data ?? []) as ProjectWithUser[];
   const seen = new Set(exact.map((p) => Number(p.id)));
   return [...exact, ...((named.data ?? []) as ProjectWithUser[]).filter((p) => !seen.has(Number(p.id)))];
+}
+
+// Approved projects with no Airtable record yet. A count, not a list: the
+// projects page only needs the number to label its "send missing" button.
+export async function countMissingAirtableProjects(): Promise<number> {
+  try {
+    const rows = await sql`
+      select count(*)::int as n
+      from projects
+      where status = 'approved' and airtable_record_id is null
+        and banned_at is null and rejected_at is null
+    `;
+    return Number(rows[0]?.n) || 0;
+  } catch (e) {
+    console.error("countMissingAirtableProjects", (e as Error).message);
+    return 0;
+  }
 }
 
 export async function listIdeas(query?: string): Promise<IdeaWithUser[]> {
@@ -3628,44 +3726,59 @@ export async function listViolations(limit = 100): Promise<ViolationRow[]> {
   return (data ?? []) as ViolationRow[];
 }
 
-export async function listPlayers(query?: string): Promise<
-  (UserRow & { projectCount: number; violationCount: number; activeBan: BanRow | null })[]
-> {
-  let q = db.from("users").select("*").order("created_at", { ascending: false }).limit(500);
-  if (query) {
-    // Sanitize before interpolating into an or-filter , stray commas/parens
-    // would otherwise break PostgREST's filter grammar.
-    const like = query.replace(/[,()%*\\]/g, " ").trim();
-    q = q.or(`display_name.ilike.%${like}%,real_name.ilike.%${like}%`);
-  }
-  const { data, error } = await q;
-  if (error) {
-    console.error("listPlayers", error.message);
+export type PlayerListRow = Pick<
+  UserRow,
+  "id" | "display_name" | "real_name" | "slack_id" | "oauth_provider" | "created_at"
+> & { projectCount: number; violationCount: number; activeBan: BanRow | null };
+
+// Player list with per-player counts. This used to pull every project,
+// violation and ban row and join them in JS; the correlated subqueries below
+// only touch the rows for the 500 players actually being shown (and use the
+// user_id indexes on those tables). Only the columns the table renders are
+// selected, not the encrypted PII columns select("*") used to pull.
+export async function listPlayers(query?: string): Promise<PlayerListRow[]> {
+  try {
+    const like = query ? query.replace(/[,()%*\\]/g, " ").trim() : "";
+    const rows = (like
+      ? await sql`
+          select u.id, u.display_name, u.real_name, u.slack_id, u.oauth_provider, u.created_at,
+            (select count(*) from projects p where p.user_id = u.id)::int as project_count,
+            (select count(*) from violations v where v.user_id = u.id)::int as violation_count,
+            (select to_jsonb(b) from bans b
+              where b.user_id = u.id and b.lifted_at is null
+                and (b.expires_at is null or b.expires_at > now())
+              order by b.created_at desc limit 1) as active_ban
+          from users u
+          where u.display_name ilike ${`%${like}%`} or u.real_name ilike ${`%${like}%`}
+          order by u.created_at desc
+          limit 500
+        `
+      : await sql`
+          select u.id, u.display_name, u.real_name, u.slack_id, u.oauth_provider, u.created_at,
+            (select count(*) from projects p where p.user_id = u.id)::int as project_count,
+            (select count(*) from violations v where v.user_id = u.id)::int as violation_count,
+            (select to_jsonb(b) from bans b
+              where b.user_id = u.id and b.lifted_at is null
+                and (b.expires_at is null or b.expires_at > now())
+              order by b.created_at desc limit 1) as active_ban
+          from users u
+          order by u.created_at desc
+          limit 500
+        `) as unknown as (PlayerListRow & {
+          project_count: number;
+          violation_count: number;
+          active_ban: BanRow | null;
+        })[];
+    return rows.map(({ project_count, violation_count, active_ban, ...user }) => ({
+      ...user,
+      projectCount: Number(project_count) || 0,
+      violationCount: Number(violation_count) || 0,
+      activeBan: active_ban ?? null,
+    }));
+  } catch (e) {
+    console.error("listPlayers", (e as Error).message);
     return [];
   }
-  const users = (data ?? []) as UserRow[];
-
-  const [projects, violations, bans] = await Promise.all([
-    db.from("projects").select("user_id"),
-    db.from("violations").select("user_id"),
-    db.from("bans").select("*").is("lifted_at", null),
-  ]);
-  const projCounts = new Map<string, number>();
-  for (const p of projects.data ?? [])
-    projCounts.set(p.user_id, (projCounts.get(p.user_id) ?? 0) + 1);
-  const vioCounts = new Map<string, number>();
-  for (const v of violations.data ?? [])
-    vioCounts.set(v.user_id, (vioCounts.get(v.user_id) ?? 0) + 1);
-  const activeBans = new Map<string, BanRow>();
-  for (const b of (bans.data ?? []) as BanRow[])
-    if (banIsActive(b)) activeBans.set(b.user_id, b);
-
-  return users.map((u) => ({
-    ...u,
-    projectCount: projCounts.get(u.id) ?? 0,
-    violationCount: vioCounts.get(u.id) ?? 0,
-    activeBan: activeBans.get(u.id) ?? null,
-  }));
 }
 
 export async function getPlayer(id: string) {
@@ -3828,34 +3941,45 @@ export interface PixelFlowPoint {
 }
 
 // Daily pixel flow for the overview chart: positive amounts are pixels given
-// out, negative are spent/deducted (charted as a positive magnitude).
+// out, negative are spent/deducted (charted as a positive magnitude). Summed
+// per UTC day in Postgres so the page doesn't pull every transaction row.
 export async function getPixelFlowSeries(days = 30): Promise<PixelFlowPoint[]> {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
   const startMs = today.getTime() - (days - 1) * 86400_000;
-  const { data, error } = await db
-    .from("pixel_transactions")
-    .select("amount, created_at")
-    .gte("created_at", new Date(startMs).toISOString())
-    .limit(50000);
-  if (error) {
-    console.error("getPixelFlowSeries", error.message);
-    return [];
+  const empty = (): PixelFlowPoint[] =>
+    Array.from({ length: days }, (_, i) => ({
+      date: new Date(startMs + i * 86400_000).toISOString().slice(0, 10),
+      given: 0,
+      deducted: 0,
+    }));
+  try {
+    const rows = (await sql`
+      with days as (
+        select generate_series(
+          ${new Date(startMs).toISOString()}::timestamptz,
+          ${new Date(startMs + (days - 1) * 86400_000).toISOString()}::timestamptz,
+          interval '1 day'
+        ) as day
+      )
+      select to_char(d.day at time zone 'utc', 'YYYY-MM-DD') as date,
+             coalesce(sum(case when t.amount >= 0 then t.amount else 0 end), 0)::float8 as given,
+             coalesce(sum(case when t.amount < 0 then -t.amount else 0 end), 0)::float8 as deducted
+      from days d
+      left join pixel_transactions t
+        on t.created_at >= d.day and t.created_at < d.day + interval '1 day'
+      group by d.day
+      order by d.day
+    `) as unknown as { date: string; given: number; deducted: number }[];
+    return rows.map((r) => ({
+      date: r.date,
+      given: Number(r.given) || 0,
+      deducted: Number(r.deducted) || 0,
+    }));
+  } catch (e) {
+    console.error("getPixelFlowSeries", (e as Error).message);
+    return empty();
   }
-  const given = new Map<string, number>();
-  const deducted = new Map<string, number>();
-  for (const t of data ?? []) {
-    const key = new Date(t.created_at as string).toISOString().slice(0, 10);
-    const amt = Number((t as { amount: number }).amount) || 0;
-    if (amt >= 0) given.set(key, (given.get(key) ?? 0) + amt);
-    else deducted.set(key, (deducted.get(key) ?? 0) + Math.abs(amt));
-  }
-  const points: PixelFlowPoint[] = [];
-  for (let i = 0; i < days; i++) {
-    const key = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
-    points.push({ date: key, given: given.get(key) ?? 0, deducted: deducted.get(key) ?? 0 });
-  }
-  return points;
 }
 
 export interface ShopSalesPoint {

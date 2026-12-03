@@ -277,15 +277,15 @@ export default async function PlayerPage({
   const owner = access.isOwner;
   const { id } = await params;
   const { error, adjusted, transferred, log } = await searchParams;
-  const [data, orders, pixelSourceRows] = await Promise.all([
+  const [data, orders, pixelSourceRows, reports] = await Promise.all([
     getPlayer(id),
     listShopOrdersForUser(id),
     owner ? pixelSourcesForUser(id) : Promise.resolve([]),
+    owner ? listReportsAgainst(id) : Promise.resolve([]),
   ]);
   if (!data) notFound();
   const { user, states, projects, violations, bans, actions } = data;
   const activeBan = bans.find(banIsActive) ?? null;
-  const reports = owner ? await listReportsAgainst(id) : [];
   const openReports = reports.filter((r) => r.status === "open").length;
   const label = playerLabel(user, user.id);
   const pixelSources = summarizePixelSources(pixelSourceRows);

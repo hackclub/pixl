@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { requirePage, can } from "@/lib/guard";
-import { listProjects, collaboratorsByProject, db } from "@/lib/db";
+import { listProjects, collaboratorsByProject, countMissingAirtableProjects } from "@/lib/db";
 import { sendMissingToAirtable } from "@/app/actions";
 import { builderNameFor, redactBuilderUser } from "@/lib/reviewAccess";
 import { slackHandles } from "@/lib/slack";
@@ -67,18 +67,12 @@ export default async function ProjectsPage({
     })
   ).map((p) => ({ ...p, users: redactBuilderUser(access, p.users) }));
   const handles = slackHandles(projects.map((p) => p.users?.slack_id));
-  const collaborators = await collaboratorsByProject(projects.map((p) => p.id));
-  // Approved projects that never got an Airtable row (owners only).
-  let missingAirtable = 0;
-  if (access.isOwner) {
-    const { data: approved } = await db
-      .from("projects")
-      .select("id, airtable_record_id")
-      .eq("status", "approved")
-      .is("banned_at", null)
-      .is("rejected_at", null);
-    missingAirtable = (approved ?? []).filter((r: { airtable_record_id: string | null }) => !r.airtable_record_id).length;
-  }
+  // Approved projects that never got an Airtable row (owners only). Counted in
+  // SQL rather than fetching every approved project to filter it here.
+  const [collaborators, missingAirtable] = await Promise.all([
+    collaboratorsByProject(projects.map((p) => p.id)),
+    access.isOwner ? countMissingAirtableProjects() : Promise.resolve(0),
+  ]);
 
   const headers = ["Project", "Status", "Owner", "Links", "Hackatime", "Created"];
 

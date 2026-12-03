@@ -21,9 +21,24 @@ const nextConfig: NextConfig = {
     serverActions: {
       bodySizeLimit: "5mb",
     },
+    // Keep a recently visited page in the client router cache for a short
+    // while, so returning to a queue/table is instant instead of a fresh
+    // server render. Mutations still revalidate their paths, and 15s keeps
+    // the view close enough to live for moderation work. Off in dev so
+    // edits and re-renders are always fresh.
+    staleTimes:
+      process.env.NODE_ENV === "production"
+        ? { dynamic: 15 }
+        : undefined,
   },
   async headers() {
     return [
+      {
+        // Generated icon sprite: the filename carries a content hash, so it
+        // can be cached forever and shared across every page.
+        source: "/icons-:hash.svg",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
       {
         source: "/:path*",
         headers: [

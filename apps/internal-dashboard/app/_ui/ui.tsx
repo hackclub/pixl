@@ -1,7 +1,8 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import type { ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
-import HcIcon, { type GlyphName } from "@hackclub/icons";
+import type { GlyphName } from "@hackclub/icons";
+import HcIcon from "./Icon";
 import SubmitButton from "./SubmitButton";
 import { glyphStyle } from "./glyphs";
 import { pageWindow } from "@/lib/pagination";
