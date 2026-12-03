@@ -144,6 +144,11 @@ export async function settleGrant(
     const fulfillers = await tx`select id from users where slack_id = ${fulfillerSlackId} for update`;
     if (fulfillers.length !== 1) throw new Error("Fulfiller must have a Pixl player account before sending a grant");
 
+    // Serialize settlements that name the same grant link, so two dashboard
+    // replicas (or two imports) cannot record one HCB grant on two orders.
+    // The not-exists check below is the second line of defense.
+    await tx`select pg_advisory_xact_lock(hashtext(${grantLink}))`;
+
     const sent = await tx`
       update shop_orders as o
       set status = 'done',
@@ -165,6 +170,10 @@ export async function settleGrant(
         and (${allowOwnOrder} or buyer.slack_id is distinct from ${fulfillerSlackId})
         and (o.is_grant or (not o.item_flow and exists (
           select 1 from shop_items i where i.id = o.item_id and i.category = 'grants')))
+        and not exists (
+          select 1 from shop_orders as used
+          where used.hcb_link = ${grantLink}
+            and used.id <> o.id)
       returning o.user_id, o.item_name`;
     if (!sent.length) return null;
 

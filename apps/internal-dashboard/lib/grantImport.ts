@@ -125,9 +125,10 @@ export function grantLinkFromId(id: string): string | null {
 }
 
 export function grantHashFromLink(link: string): string | null {
-  // Accept the canonical /grants/<hash> page and HCB's /grants/<hash>/spending
-  // variant (the link the grants table actually renders).
-  const match = /\/grants\/([A-Za-z0-9]+)(?:\/|$)/i.exec(String(link ?? "").trim());
+  // Accept the canonical /grants/<hash> page, HCB's /grants/<hash>/spending
+  // variant (the link the grants table actually renders), and tracking query
+  // strings, but always rebuild the canonical URL from the hash.
+  const match = /\/grants\/([A-Za-z0-9]+)(?:[/?#]|$)/i.exec(String(link ?? "").trim());
   return match?.[1] ?? null;
 }
 
@@ -594,6 +595,13 @@ function matchNameGrants(orders: GrantImportOrder[], grants: HcbGrant[]): NamePa
     a.grant.id.localeCompare(b.grant.id),
   );
 
+  // If two grants both have this order as their unique best name match, the
+  // winner is still a guess (the other grant could be the one that was sent).
+  const proposalsPerOrder = new Map<number, number>();
+  for (const proposal of proposals) {
+    proposalsPerOrder.set(proposal.order.orderId, (proposalsPerOrder.get(proposal.order.orderId) ?? 0) + 1);
+  }
+
   const matchedGrants = new Set<string>();
   for (const proposal of proposals) {
     if (matchedGrants.has(proposal.grant.id)) continue;
@@ -614,7 +622,7 @@ function matchNameGrants(orders: GrantImportOrder[], grants: HcbGrant[]): NamePa
       grantCreatedAt: proposal.grant.createdAt,
       hcbName: proposal.grant.name,
       note: `Matched by HCB name + amount (${proposal.grant.name} → ${proposal.order.playerName}).`,
-      ambiguous: false,
+      ambiguous: (proposalsPerOrder.get(proposal.order.orderId) ?? 0) > 1,
     });
   }
 

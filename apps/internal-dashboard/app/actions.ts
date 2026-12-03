@@ -6263,8 +6263,11 @@ async function completeGrant(
   actualCostUsd: number,
   fulfillerDm = true,
 ): Promise<boolean> {
+  // Store the canonical grant URL, so `/grants/<hash>/spending` and a query
+  // string cannot both settle as if they were different grants.
+  const canonicalGrantLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
   const settled = await settleGrant(
-    order.id, grantLink, actualCostUsd, access.session.slackId, actorName(access), GRANT_FULFILLMENT_PAYOUT_PIXELS,
+    order.id, canonicalGrantLink, actualCostUsd, access.session.slackId, actorName(access), GRANT_FULFILLMENT_PAYOUT_PIXELS,
     undefined, access.isOwner,
   );
   if (!settled) {
@@ -6279,20 +6282,20 @@ async function completeGrant(
   await db.from("notifications").insert({
     user_id: order.user_id,
     title: "Grant sent! 🎁",
-    body: `Your "${order.item_name}" grant was sent. Check your email for the HCB grant invite.\n\nGrant: ${grantLink}`,
+    body: `Your "${order.item_name}" grant was sent. Check your email for the HCB grant invite.\n\nGrant: ${canonicalGrantLink}`,
   });
   const { data: buyer } = await db.from("users").select("slack_id").eq("id", order.user_id).maybeSingle();
   if (buyer?.slack_id) {
     try {
       await dmUser(
         buyer.slack_id,
-        `🎁 Your "${order.item_name}" grant was sent! Check your email for the HCB grant invite.\n\nGrant: ${grantLink}`,
+        `🎁 Your "${order.item_name}" grant was sent! Check your email for the HCB grant invite.\n\nGrant: ${canonicalGrantLink}`,
       );
     } catch (err) {
       console.error("sendGrant DM", err instanceof Error ? err.message : err);
     }
   }
-  await logOrderAction(order.id, "grant_sent", `grant ${grantLink} , cost $${actualCostUsd}`, actorName(access), order);
+  await logOrderAction(order.id, "grant_sent", `grant ${canonicalGrantLink} , cost $${actualCostUsd}`, actorName(access), order);
 
   if (fulfillerDm) {
     try {
@@ -6487,6 +6490,10 @@ function parseGrantSelections(raw: string): ImportedGrantSelection[] {
   if (!Array.isArray(value)) return [];
 
   const out: ImportedGrantSelection[] = [];
+  // One order and one grant can each be marked only once, even if a hand-built
+  // form repeats a row; duplicates would just produce confusing skip reasons.
+  const seenOrders = new Set<number>();
+  const seenGrants = new Set<string>();
   for (const item of value) {
     if (typeof item !== "object" || item === null) continue;
     const record = item as Record<string, unknown>;
@@ -6496,6 +6503,9 @@ function parseGrantSelections(raw: string): ImportedGrantSelection[] {
     if (!Number.isSafeInteger(orderId) || orderId <= 0) continue;
     if (!grantLinkFromId(grantId)) continue;
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) continue;
+    if (seenOrders.has(orderId) || seenGrants.has(grantId)) continue;
+    seenOrders.add(orderId);
+    seenGrants.add(grantId);
     out.push({ orderId, grantId, amountCents });
   }
   // A bulk run is already slow (claim + settle + DM per order); cap the form

@@ -54,6 +54,8 @@ describe("grant ids and links", () => {
     expect(grantLinkFromId("cdg_abc123")).toBe("https://hcb.hackclub.com/grants/abc123");
     expect(grantLinkFromId("abc123")).toBe("https://hcb.hackclub.com/grants/abc123");
     expect(grantHashFromLink("https://hcb.hackclub.com/grants/abc123")).toBe("abc123");
+    expect(grantHashFromLink("https://hcb.hackclub.com/grants/abc123/spending")).toBe("abc123");
+    expect(grantHashFromLink("https://hcb.hackclub.com/grants/abc123?utm_source=copy")).toBe("abc123");
   });
 
   test("rejects ids that would not make a safe path segment", () => {
@@ -413,6 +415,18 @@ describe("matchGrantsToOrders", () => {
     const preview = matchGrantsToOrders(
       [order({ orderId: 1, amountCents: 1000 })],
       [grant({ id: "cdg_a", hash: "a", amountCents: 1000 }), grant({ id: "cdg_b", hash: "b", amountCents: 1000, createdAt: "2026-11-03T00:00:00.000Z" })],
+    );
+    expect(preview.matches).toHaveLength(1);
+    expect(preview.matches[0]?.ambiguous).toBe(true);
+  });
+
+  test("keeps a name-only match ambiguous when two grants compete for one order", () => {
+    const preview = matchGrantsToOrders(
+      [order({ orderId: 1, email: "", amountCents: 1000 })],
+      [
+        nameGrant({ id: "cdg_n1", hash: "n1", name: "Ada", amountCents: 1000 }),
+        nameGrant({ id: "cdg_n2", hash: "n2", name: "Ada", amountCents: 1000, createdAt: "2026-11-03T00:00:00.000Z" }),
+      ],
     );
     expect(preview.matches).toHaveLength(1);
     expect(preview.matches[0]?.ambiguous).toBe(true);

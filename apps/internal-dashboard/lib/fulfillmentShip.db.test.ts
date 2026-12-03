@@ -159,6 +159,29 @@ suite("atomic fulfillment shipment", () => {
       expect(Number(after[0]!.pixels) - Number(before[0]!.pixels)).toBe(2);
     });
 
+    test("one HCB grant link cannot settle two orders", async () => {
+      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id)
+        values (16, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 100),
+               (17, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 100)`;
+      expect(await settleGrant(16, "https://hcb.example/grants/shared", 10, "UFULFILLER", "Staff", 2, db)).not.toBeNull();
+      expect(await settleGrant(17, "https://hcb.example/grants/shared", 10, "UFULFILLER", "Staff", 2, db)).toBeNull();
+      const [row] = await db`select status from shop_orders where id = 17`;
+      expect(row!.status).toBe("claimed");
+    });
+
+    test("simultaneous settlements cannot reuse one grant link", async () => {
+      await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id)
+        values (18, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 100),
+               (19, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 100)`;
+      const attempts = await Promise.all([
+        settleGrant(18, "https://hcb.example/grants/race", 10, "UFULFILLER", "Staff", 2, db),
+        settleGrant(19, "https://hcb.example/grants/race", 10, "UFULFILLER", "Staff", 2, db),
+      ]);
+      expect(attempts.filter(Boolean)).toHaveLength(1);
+      const rows = await db`select status from shop_orders where id in (18, 19) order by id`;
+      expect(rows.map((row) => row.status)).toEqual(["done", "claimed"]);
+    });
+
     test("an order converted with is_grant takes the grant flow too", async () => {
       await db`insert into shop_items (id, category) values (101, 'other')`;
       await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id, is_grant)
