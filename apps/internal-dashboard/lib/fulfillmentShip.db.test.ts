@@ -178,8 +178,9 @@ suite("atomic fulfillment shipment", () => {
         settleGrant(19, "https://hcb.example/grants/race", 10, "UFULFILLER", "Staff", 2, db),
       ]);
       expect(attempts.filter(Boolean)).toHaveLength(1);
-      const rows = await db`select status from shop_orders where id in (18, 19) order by id`;
-      expect(rows.map((row) => row.status)).toEqual(["done", "claimed"]);
+      const rows = await db`select status from shop_orders where id in (18, 19)`;
+      expect(rows.filter((row) => row.status === "done")).toHaveLength(1);
+      expect(rows.filter((row) => row.status === "claimed")).toHaveLength(1);
     });
 
     test("an order converted with is_grant takes the grant flow too", async () => {
