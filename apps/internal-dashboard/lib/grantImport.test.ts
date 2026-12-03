@@ -418,6 +418,51 @@ describe("matchGrantsToOrders", () => {
     expect(preview.matches[0]?.ambiguous).toBe(true);
   });
 
+  test("never auto-pairs same-name orders that have no buyer email", () => {
+    const preview = matchGrantsToOrders(
+      [
+        order({ orderId: 1, playerName: "Ellie Wen", email: "", amountCents: 1000, itemName: "AI Credits", createdAt: "2026-12-01T10:01:00.000Z" }),
+        order({ orderId: 2, playerName: "Ellie Wen", email: "", amountCents: 1000, itemName: "AI Credits", createdAt: "2026-12-01T10:02:00.000Z" }),
+      ],
+      [
+        nameGrant({ id: "cdg_n1", hash: "n1", name: "Ellie", amountCents: 1000, purpose: "AI Credits", createdAt: "2026-12-01T10:03:00.000Z" }),
+        nameGrant({ id: "cdg_n2", hash: "n2", name: "Ellie", amountCents: 1000, purpose: "AI Credits", createdAt: "2026-12-01T10:04:00.000Z" }),
+      ],
+    );
+    expect(preview.matches.filter((m) => !m.ambiguous)).toEqual([]);
+  });
+
+  test("keeps identical-looking pairs ambiguous when grant purposes differ", () => {
+    const preview = matchGrantsToOrders(
+      [
+        order({ orderId: 1, amountCents: 1000, itemName: "AI Credits", createdAt: "2026-11-01T00:00:00.000Z" }),
+        order({ orderId: 2, amountCents: 1000, itemName: "AI Credits", createdAt: "2026-11-02T00:00:00.000Z" }),
+      ],
+      [
+        grant({ id: "cdg_a", hash: "a", amountCents: 1000, purpose: "AI Credits", createdAt: "2026-11-03T00:00:00.000Z" }),
+        grant({ id: "cdg_b", hash: "b", amountCents: 1000, purpose: "Hardware Grant", createdAt: "2026-11-04T00:00:00.000Z" }),
+      ],
+    );
+    expect(preview.matches).toHaveLength(2);
+    expect(preview.matches.every((m) => m.ambiguous)).toBe(true);
+  });
+
+  test("keeps paired orders ambiguous when one order is left over", () => {
+    const preview = matchGrantsToOrders(
+      [
+        order({ orderId: 1, amountCents: 1000, itemName: "AI Credits", createdAt: "2026-11-01T00:00:00.000Z" }),
+        order({ orderId: 2, amountCents: 1000, itemName: "AI Credits", createdAt: "2026-11-05T00:00:00.000Z" }),
+      ],
+      [
+        grant({ id: "cdg_a", hash: "a", amountCents: 1000, purpose: "AI Credits", createdAt: "2026-11-02T00:00:00.000Z" }),
+        grant({ id: "cdg_b", hash: "b", amountCents: 1000, purpose: "AI Credits", createdAt: "2026-11-03T00:00:00.000Z" }),
+      ],
+    );
+    expect(preview.matches).toHaveLength(1);
+    expect(preview.matches[0]?.ambiguous).toBe(true);
+    expect(preview.unmatchedOrders.map((u) => u.orderId)).toEqual([2]);
+  });
+
   test("reports orders with no buyer email instead of dropping them", () => {
     const preview = matchGrantsToOrders([order({ orderId: 7, email: "" })], [grant()]);
     expect(preview.unmatchedOrders).toHaveLength(1);

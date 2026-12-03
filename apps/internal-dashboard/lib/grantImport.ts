@@ -633,7 +633,12 @@ function matchNameGrants(orders: GrantImportOrder[], grants: HcbGrant[]): NamePa
     const tied = named.filter((candidate) => candidate.name === top.name);
 
     const first = tied[0]!.order;
+    // An empty email or name is no identity at all. Two orders with no email
+    // would otherwise compare equal, so require both before pairing on them.
+    const hasIdentity = (order: GrantImportOrder) =>
+      order.email.trim() !== "" && normalizeWords(order.playerName).length > 0;
     const sameBuyer = tied.every(({ order }) =>
+      hasIdentity(order) &&
       order.email.trim().toLowerCase() === first.email.trim().toLowerCase() &&
       normalizeWords(order.playerName).join(" ") === normalizeWords(first.playerName).join(" ") &&
       normalizeItem(order.itemName) === normalizeItem(first.itemName),
@@ -803,14 +808,17 @@ export function matchGrantsToOrders(
       continue;
     }
 
-    // Same buyer, same amount, same item, and as many grants as orders: any
-    // pairing is equally right, so the rows don't need a human check.
-    const identicalGroup =
-      groupOrders.length === groupGrants.length &&
-      groupOrders.every((order) => normalizeItem(order.itemName) === normalizeItem(groupOrders[0]!.itemName));
+    // Same buyer, same amount, and one item and purpose across the group. Any
+    // pairing is then equally right, but only once every order is paired (see
+    // below): a leftover order or grant still needs a human check.
+    const multi = groupOrders.length > 1 || groupGrants.length > 1;
+    const sameItemAndPurpose =
+      groupOrders.every((order) => normalizeItem(order.itemName) === normalizeItem(groupOrders[0]!.itemName)) &&
+      groupGrants.every((grant) => normalizeItem(grant.purpose) === normalizeItem(groupGrants[0]!.purpose));
 
     const remaining = [...groupGrants];
     const leftovers: GrantImportOrder[] = [];
+    const groupStart = matches.length;
 
     // Exact purpose marker first, so an out-of-order upload still lands on the
     // right order when the CSV carried `#<orderId>`.
@@ -855,11 +863,20 @@ export function matchGrantsToOrders(
         purpose: grant.purpose,
         grantCreatedAt: grant.createdAt,
         hcbName: grant.name,
-        note: groupOrders.length > 1 || groupGrants.length > 1
+        note: multi
           ? "Another order or grant shares this email and amount. Check this link before marking."
           : "",
-        ambiguous: groupOrders.length > 1 || groupGrants.length > 1 ? !identicalGroup : false,
+        ambiguous: multi,
       });
+    }
+
+    // Auto-accept only a fully paired, identical group: no leftover order, no
+    // grant left over, equal counts, one item and purpose. Anything else stays
+    // ambiguous for a human to check.
+    const fullyPaired = leftovers.length === 0 && remaining.length === 0;
+    const autoAccept = multi && fullyPaired && groupOrders.length === groupGrants.length && sameItemAndPurpose;
+    for (const match of matches.slice(groupStart)) {
+      match.ambiguous = multi && !autoAccept;
     }
 
     for (const order of leftovers) {
