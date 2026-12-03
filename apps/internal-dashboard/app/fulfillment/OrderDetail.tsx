@@ -1,7 +1,18 @@
 import type { ReactNode } from "react";
 import type { BuyerDetails, OrderStatus, OrderUnfulfillmentRow, ShopOrderRow } from "@/lib/db";
 import { visibleOrderActions } from "@/lib/fulfillmentAccess";
-import { GRANT_STAGES, GRANT_STAGE_HINT, GRANT_STAGE_LABEL, isGrantOrder, usesGrantFlow } from "@/lib/fulfillmentGrant";
+import {
+  GRANT_STAGES,
+  GRANT_STAGE_HINT,
+  GRANT_STAGE_LABEL,
+  REIMBURSEMENT_STAGES,
+  REIMBURSEMENT_STAGE_HINT,
+  REIMBURSEMENT_STAGE_LABEL,
+  isGrantOrder,
+  isReimbursementOrder,
+  usesGrantFlow,
+  usesReimbursementFlow,
+} from "@/lib/fulfillmentGrant";
 import {
   Badge,
   ButtonLink,
@@ -64,6 +75,27 @@ function Stepper({ order: o }: { order: ShopOrderRow }) {
             <span className="fw-step-label">{GRANT_STAGE_LABEL[s]}</span>
             <span className="fw-step-hint">{GRANT_STAGE_HINT[s]}</span>
             {i <= gIdx && stageStamp(o, s) && <span className="fw-step-hint">{stageStamp(o, s)}</span>}
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  // Reimbursements: New -> Claimed -> Reimbursed (no ordered/credited/shipped steps).
+  if (usesReimbursementFlow(o)) {
+    const rIdx = REIMBURSEMENT_STAGES.indexOf(o.status as (typeof REIMBURSEMENT_STAGES)[number]);
+    return (
+      <ol className="fw-steps" aria-label="Reimbursement progress">
+        {REIMBURSEMENT_STAGES.map((s, i) => (
+          <li
+            key={s}
+            className="fw-step"
+            data-state={i < rIdx ? "done" : i === rIdx ? "current" : "todo"}
+            aria-current={i === rIdx ? "step" : undefined}
+          >
+            <span className="fw-step-dot">{i + 1}</span>
+            <span className="fw-step-label">{REIMBURSEMENT_STAGE_LABEL[s]}</span>
+            <span className="fw-step-hint">{REIMBURSEMENT_STAGE_HINT[s]}</span>
+            {i <= rIdx && stageStamp(o, s) && <span className="fw-step-hint">{stageStamp(o, s)}</span>}
           </li>
         ))}
       </ol>
@@ -213,11 +245,15 @@ export function OrderDetail({
     facts.push(["Actual cost", <Badge key="c" tone={overBudget ? "danger" : "success"} outline>${Number(o.actual_cost_usd).toFixed(2)}</Badge>]);
   }
   const grant = isGrantOrder(o);
+  const reimbursement = isReimbursementOrder(o);
   if (!grant && (o.status === "shipped" || o.status === "done") && o.tracking) {
     facts.push(["Delivery info", <><Mono>{o.tracking}</Mono> <Muted>· DM&apos;d to buyer</Muted></>]);
   }
   if (o.status !== "pending" && o.status !== "cancelled" && o.hcb_link) {
-    facts.push([grant && o.status === "done" ? "HCB grant" : "HCB", <SafeLink key="hcb" url={o.hcb_link} />]);
+    facts.push([
+      grant && o.status === "done" ? "HCB grant" : reimbursement && o.status === "done" ? "HCB reimbursement" : "HCB",
+      <SafeLink key="hcb" url={o.hcb_link} />,
+    ]);
   }
   if (o.status === "cancelled" && o.note) facts.push(["Note", o.note]);
 
@@ -249,7 +285,8 @@ export function OrderDetail({
             <Badge tone={STAGE_TONE[o.status] ?? "neutral"}>{STAGE_LABEL[o.status] ?? o.status}</Badge>
             {o.option && <Badge>{o.option}</Badge>}
             {o.is_grant && o.item_category !== "grants" && <Badge tone="cyan" outline>Converted to grant</Badge>}
-            {o.item_flow && !o.is_grant && <Badge tone="cyan" outline>Fulfilling as item</Badge>}
+            {o.item_flow && !o.is_grant && !reimbursement && <Badge tone="cyan" outline>Fulfilling as item</Badge>}
+            {reimbursement && <Badge tone="cyan" outline>Reimbursement</Badge>}
             {history.length > 0 && (
               <Badge tone="yellow" outline>
                 Reopened {history.length === 1 ? "once" : `${history.length}x`}
@@ -285,6 +322,13 @@ export function OrderDetail({
         <Callout tone="info" icon="send">
           <strong>Grant order.</strong> Nothing to buy or ship: claim it, send the HCB grant to the buyer&apos;s email,
           then paste the grant link and mark it sent.
+        </Callout>
+      )}
+
+      {reimbursement && actionable && (
+        <Callout tone="info" icon="send">
+          <strong>Reimbursement order.</strong> Nothing to buy or ship: claim it, pay the buyer back through HCB, then
+          paste the HCB link and mark it sent.
         </Callout>
       )}
 
@@ -379,7 +423,7 @@ export function OrderDetail({
                   <>
                     <strong>Fulfilled by {h.fulfilled_by || "a fulfiller"}</strong>
                     <Muted>· {formatDateTime(h.fulfilled_at ?? h.unfulfilled_at)}</Muted>
-                    <Badge tone="cyan" outline>{h.fulfillment_kind === "grant" ? "Grant" : "Item"}</Badge>
+                    <Badge tone="cyan" outline>{h.fulfillment_kind === "grant" ? "Grant" : h.fulfillment_kind === "reimbursement" ? "Reimbursement" : "Item"}</Badge>
                     {h.pixels_paid > 0 && <Badge tone="success" outline>{h.pixels_paid} px paid</Badge>}
                   </>
                 ),

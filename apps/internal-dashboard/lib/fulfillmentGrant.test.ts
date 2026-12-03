@@ -4,9 +4,12 @@ import { join } from "node:path";
 import {
   GRANT_FULFILLMENT_PAYOUT_PIXELS,
   ITEM_FULFILLMENT_PAYOUT_PIXELS,
+  REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS,
   fulfillmentPayoutPixels,
   isGrantOrder,
+  isReimbursementOrder,
   usesGrantFlow,
+  usesReimbursementFlow,
 } from "./fulfillmentGrant";
 
 describe("grant orders", () => {
@@ -24,13 +27,32 @@ describe("grant orders", () => {
     expect(isGrantOrder({ item_category: "grants", item_flow: true, is_grant: true })).toBe(true);
   });
 
-  test("the fulfillment payout is 2 pixels for a grant and 6 for any other item", () => {
-    expect(GRANT_FULFILLMENT_PAYOUT_PIXELS).toBe(2);
-    expect(ITEM_FULFILLMENT_PAYOUT_PIXELS).toBe(6);
-    expect(fulfillmentPayoutPixels({ item_category: "grants" })).toBe(2);
-    expect(fulfillmentPayoutPixels({ is_grant: true })).toBe(2);
-    expect(fulfillmentPayoutPixels({ item_category: "tech" })).toBe(6);
-    expect(fulfillmentPayoutPixels({})).toBe(6);
+  test("the fulfillment payout is 4 pixels for a grant, 6 for a reimbursement and 8 for any other item", () => {
+    expect(GRANT_FULFILLMENT_PAYOUT_PIXELS).toBe(4);
+    expect(REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS).toBe(6);
+    expect(ITEM_FULFILLMENT_PAYOUT_PIXELS).toBe(8);
+    expect(fulfillmentPayoutPixels({ item_category: "grants" })).toBe(4);
+    expect(fulfillmentPayoutPixels({ is_grant: true })).toBe(4);
+    expect(fulfillmentPayoutPixels({ is_reimbursement: true })).toBe(6);
+    expect(fulfillmentPayoutPixels({ item_category: "tech" })).toBe(8);
+    expect(fulfillmentPayoutPixels({})).toBe(8);
+  });
+
+  test("a reimbursement order is never a grant, even in the grants category", () => {
+    expect(isReimbursementOrder({ is_reimbursement: true })).toBe(true);
+    expect(isReimbursementOrder({ is_reimbursement: false })).toBe(false);
+    expect(isReimbursementOrder({})).toBe(false);
+    expect(isGrantOrder({ item_category: "grants", is_reimbursement: true })).toBe(false);
+    expect(isGrantOrder({ is_grant: true, is_reimbursement: true })).toBe(false);
+    expect(fulfillmentPayoutPixels({ item_category: "grants", is_reimbursement: true })).toBe(6);
+  });
+
+  test("only new, claimed and finished reimbursements use the short flow", () => {
+    const r = { is_reimbursement: true };
+    for (const status of ["pending", "claimed", "done"]) expect(usesReimbursementFlow({ ...r, status })).toBe(true);
+    for (const status of ["ordered", "credited", "shipped"]) expect(usesReimbursementFlow({ ...r, status })).toBe(false);
+    expect(usesReimbursementFlow({ status: "claimed" })).toBe(false);
+    expect(usesGrantFlow({ ...r, item_category: "grants", status: "claimed" })).toBe(false);
   });
 
   test("only new, claimed and finished grants use the short flow, in-flight item stages keep the old controls", () => {
@@ -88,6 +110,30 @@ describe("grant actions wiring", () => {
     expect(b).toContain("fulfillmentPayoutPixels(");
     expect(b).toContain("settleItemFulfillment(");
     expect(b).toContain("isOwnOrder(");
+    // A claimed reimbursement has its own form and must not be paid as an item.
+    expect(b).toContain("order.is_reimbursement === true");
+  });
+
+  test("sendReimbursement checks ownership, kind and the self-dealing guard, then settles in one transaction at 6 pixels", () => {
+    const b = body("sendReimbursement");
+    expect(b).toContain('guardedAction("sendReimbursement", "fulfiller"');
+    expect(b).toContain("ownsOrder(access, order.claimed_by_slack");
+    expect(b).toContain("order.is_reimbursement !== true");
+    expect(b).toContain("isOwnOrder(");
+    expect(b).toContain("completeReimbursement(");
+    const helper = src.slice(src.indexOf("async function completeReimbursement"), src.indexOf("// Reimbursement flow: claimed"));
+    expect(helper).toContain("settleReimbursement(");
+    expect(helper).toContain("REIMBURSEMENT_FULFILLMENT_PAYOUT_PIXELS");
+  });
+
+  test("convertOrderToReimbursement only touches unbought orders, refuses grants and keeps the self-dealing guard", () => {
+    const b = body("convertOrderToReimbursement");
+    expect(b).toContain('guardedAction("convertOrderToReimbursement", "fulfiller"');
+    expect(b).toContain('.in("status", ["pending", "claimed"])');
+    expect(b).toContain("isOwnOrder(");
+    expect(b).toContain("orderIsGrant(order)");
+    // item_flow keeps a grants-category order from being read as a grant.
+    expect(b).toContain("item_flow: true");
   });
 
   test("unfulfillOrder is an owner correction that reopens the order and keeps the payout", () => {
