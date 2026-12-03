@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { glyphs } from "@hackclub/icons";
@@ -11,7 +12,7 @@ import Icon from "./Icon";
 // `glyph="new-icon"` without running `bun run icons:build`, the icon would
 // silently render blank in production; this catches it in CI instead.
 
-const root = join(import.meta.dir, "..", "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function walk(dir: string): string[] {
   const out: string[] = [];
