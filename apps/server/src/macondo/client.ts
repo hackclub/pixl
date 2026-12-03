@@ -89,18 +89,23 @@ function parseJournal(raw: unknown): MacondoJournal | null {
   };
 }
 
-export function parseMacondoProject(raw: unknown): MacondoProject | null {
+export function parseMacondoProject(
+  raw: unknown,
+  options: { readonly journals?: boolean } = {},
+): MacondoProject | null {
   if (!isObject(raw) || !isObject(raw.owner)) return null;
   const id = positiveInteger(raw.id);
   const ownerSlackId = cleanField(raw.owner.slack_id);
   const createdAt = cleanField(raw.created_at);
   if (id === null || !ownerSlackId || !createdAt) return null;
-  const journals = Array.isArray(raw.journals)
-    ? raw.journals.flatMap((journal) => {
-        const parsed = parseJournal(journal);
-        return parsed === null ? [] : [parsed];
-      })
-    : [];
+  const journals = options.journals === false
+    ? []
+    : Array.isArray(raw.journals)
+      ? raw.journals.flatMap((journal) => {
+          const parsed = parseJournal(journal);
+          return parsed === null ? [] : [parsed];
+        })
+      : [];
   return {
     id,
     name: cleanField(raw.name).slice(0, 120) || "Untitled project",
@@ -145,20 +150,37 @@ async function fetchExplorePage(cursor: number): Promise<ExplorePage | null> {
   };
 }
 
-// Crawls every explore page. Resolves to null when Macondo is unreachable so
-// the cache keeps the last good list instead of replacing it with nothing.
+// The cached list only feeds the import picker (name, description, thumbnail,
+// shipped flag), so skip parsing every project's journals for it.
+const parseListProject = (item: unknown) =>
+  parseMacondoProject(item, { journals: false });
+
+const parseListProjects = (items: readonly unknown[]): MacondoProject[] =>
+  items.flatMap((item) => {
+    const parsed = parseListProject(item);
+    return parsed === null ? [] : [parsed];
+  });
+
+// A project can appear on two pages while the feed shifts under a long crawl.
+const uniqueProjects = (projects: readonly MacondoProject[]): MacondoProject[] => {
+  const byId = new Map<number, MacondoProject>();
+  for (const project of projects) byId.set(project.id, project);
+  return [...byId.values()];
+};
+
+// Crawls every explore page. Resolves to null when Macondo is unreachable or a
+// page in the middle of the feed failed, so the cache keeps the last good list
+// instead of replacing it with a truncated one.
 async function crawlExploreProjects(): Promise<readonly MacondoProject[] | null> {
   const projects: MacondoProject[] = [];
   const firstPage = await fetchExplorePage(0);
   if (!firstPage) return null;
-  const firstProjects = firstPage.items.flatMap((item) => {
-    const parsed = parseMacondoProject(item);
-    return parsed === null ? [] : [parsed];
-  });
-  projects.push(...firstProjects);
+  projects.push(...parseListProjects(firstPage.items));
 
   const pageStep = firstPage.nextCursor;
-  if (pageStep === null || pageStep <= 0 || firstPage.items.length < pageStep) return projects;
+  if (pageStep === null || pageStep <= 0 || firstPage.items.length < pageStep) {
+    return uniqueProjects(projects);
+  }
 
   let cursor = pageStep;
   for (let page = 1; page < MAX_PAGES; page += PAGE_BATCH_SIZE) {
@@ -168,23 +190,29 @@ async function crawlExploreProjects(): Promise<readonly MacondoProject[] | null>
     );
     const pages = await Promise.all(cursors.map(fetchExplorePage));
     let reachedEnd = false;
+    let failed = false;
     for (const pageResult of pages) {
-      if (!pageResult || pageResult.items.length === 0) {
+      if (!pageResult) {
+        // A missing page at the tail of the batch is how the feed ends when
+        // the last page is exactly full; a missing page followed by data is a
+        // real gap and must not be cached as a complete list.
+        failed = true;
+        continue;
+      }
+      if (pageResult.items.length === 0) {
         reachedEnd = true;
         continue;
       }
-      projects.push(
-        ...pageResult.items.flatMap((item) => {
-          const parsed = parseMacondoProject(item);
-          return parsed === null ? [] : [parsed];
-        }),
-      );
+      if (failed) return null;
+      projects.push(...parseListProjects(pageResult.items));
       if (pageResult.items.length < pageStep) reachedEnd = true;
     }
+    // Missing pages only at the tail mean the feed ended on the batch edge.
+    if (failed) reachedEnd = true;
     if (reachedEnd) break;
     cursor += cursors.length * pageStep;
   }
-  return projects;
+  return uniqueProjects(projects);
 }
 
 // The full crawl takes several seconds, so player requests read through a

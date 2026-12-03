@@ -9,7 +9,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function setup(maxAgeMs = 1000) {
+function setup(maxAgeMs = 1000, retryAfterMs = 30_000) {
   let time = 0;
   const loads: Array<ReturnType<typeof deferred<string | null>>> = [];
   const get = staleWhileRevalidate<string>({
@@ -19,6 +19,7 @@ function setup(maxAgeMs = 1000) {
       return next.promise;
     },
     maxAgeMs,
+    retryAfterMs,
     empty: "empty",
     now: () => time,
   });
@@ -71,7 +72,7 @@ describe("staleWhileRevalidate", () => {
     expect(cache.loads).toHaveLength(2);
   });
 
-  test("a failed refresh keeps the last good value and retries later", async () => {
+  test("a failed refresh keeps the last good value and backs off before retrying", async () => {
     const cache = setup();
     const cold = cache.get();
     cache.loads[0]!.resolve("v1");
@@ -81,25 +82,64 @@ describe("staleWhileRevalidate", () => {
     expect(await cache.get()).toBe("v1");
     cache.loads[1]!.resolve(null);
     await tick();
+
+    // Still serving the stale value, but no new crawl during the backoff.
+    expect(await cache.get()).toBe("v1");
+    expect(cache.loads).toHaveLength(2);
+
+    cache.advance(30_000);
     expect(await cache.get()).toBe("v1");
     expect(cache.loads).toHaveLength(3);
   });
 
-  test("a failed cold load returns the empty value and does not stick", async () => {
+  test("a failed cold load returns the empty value and waits before retrying", async () => {
     const cache = setup();
     const cold = cache.get();
     cache.loads[0]!.resolve(null);
     expect(await cold).toBe("empty");
 
+    expect(await cache.get()).toBe("empty");
+    expect(cache.loads).toHaveLength(1);
+
+    cache.advance(30_000);
     const retry = cache.get();
     expect(cache.loads).toHaveLength(2);
     cache.loads[1]!.resolve("v1");
     expect(await retry).toBe("v1");
   });
 
-  test("a throwing load is treated as a failure", async () => {
+  test("a successful refresh clears the backoff", async () => {
+    const cache = setup();
+    const cold = cache.get();
+    cache.loads[0]!.resolve(null);
+    expect(await cold).toBe("empty");
+    cache.advance(30_000);
+
+    const retry = cache.get();
+    cache.loads[1]!.resolve("v1");
+    expect(await retry).toBe("v1");
+
+    cache.advance(1000);
+    expect(await cache.get()).toBe("v1");
+    cache.loads[2]!.resolve("v2");
+    await tick();
+    expect(await cache.get()).toBe("v2");
+  });
+
+  test("a rejecting load is treated as a failure", async () => {
     const get = staleWhileRevalidate<string>({
       load: () => Promise.reject(new Error("boom")),
+      maxAgeMs: 1000,
+      empty: "empty",
+    });
+    expect(await get()).toBe("empty");
+  });
+
+  test("a synchronous throw is treated as a failure too", async () => {
+    const get = staleWhileRevalidate<string>({
+      load: () => {
+        throw new Error("sync boom");
+      },
       maxAgeMs: 1000,
       empty: "empty",
     });

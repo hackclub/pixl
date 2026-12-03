@@ -50,6 +50,28 @@ describe("Macondo project parsing", () => {
     });
   });
 
+  test("can skip journal parsing for the explore-list cache", () => {
+    const project = parseMacondoProject(
+      {
+        id: 42,
+        name: "Pocket synth",
+        created_at: "2026-08-01T12:00:00.000Z",
+        owner: { slack_id: "U123" },
+        journals: [
+          {
+            id: 7,
+            long_brief: "A very long journal we do not need for the picker.",
+            created_at: "2026-08-02T12:00:00.000Z",
+          },
+        ],
+      },
+      { journals: false },
+    );
+
+    expect(project?.name).toBe("Pocket synth");
+    expect(project?.journals).toEqual([]);
+  });
+
   test("rejects a project without a usable owner or id", () => {
     expect(parseMacondoProject({ id: "not-a-number", owner: { slack_id: "U123" } })).toBeNull();
     expect(parseMacondoProject({ id: 42, owner: {} })).toBeNull();
