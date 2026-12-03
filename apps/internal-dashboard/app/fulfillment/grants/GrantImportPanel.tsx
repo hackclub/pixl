@@ -83,9 +83,10 @@ export function GrantImportPanel({ scope }: { scope: GrantScope }) {
           return;
         }
         setPreview(out.preview);
-        // Duplicate/ambiguous rows start unchecked; the warning above lists
-        // every grant so the owner has to choose which one is real.
-        setSelected(new Set(out.preview.matches.filter((row) => !row.note).map((row) => row.orderId)));
+        // Real guesses start unchecked; the warning above lists every grant so
+        // the owner has to choose which one is real. Unique name matches and
+        // identical orders from one buyer start checked.
+        setSelected(new Set(out.preview.matches.filter((row) => !row.ambiguous).map((row) => row.orderId)));
         setResult(null);
         setError("");
       } catch (e) {

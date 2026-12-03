@@ -364,17 +364,64 @@ describe("matchGrantsToOrders", () => {
     expect(preview.matches).toHaveLength(1);
   });
 
-  test("leaves two same-name orders ambiguous instead of guessing", () => {
+  test("leaves two same-name orders from different buyers ambiguous instead of guessing", () => {
     const preview = matchGrantsToOrders(
       [
-        order({ orderId: 1, playerName: "Ellie Wen", amountCents: 3000, itemName: "Hardware Grant" }),
-        order({ orderId: 2, playerName: "Ellie Wen", amountCents: 3000, itemName: "Hardware Grant" }),
+        order({ orderId: 1, playerName: "Ellie Wen", email: "ellie1@example.com", amountCents: 3000, itemName: "Hardware Grant" }),
+        order({ orderId: 2, playerName: "Ellie Wen", email: "ellie2@example.com", amountCents: 3000, itemName: "Hardware Grant" }),
       ],
       [nameGrant({ name: "Ellie", amountCents: 3000, purpose: "Hardware Grant" })],
     );
     expect(preview.matches).toEqual([]);
     expect(preview.unusedGrants).toHaveLength(1);
     expect(preview.warnings[0]?.orderIds).toEqual([1, 2]);
+  });
+
+  test("pairs identical orders from one buyer to bookmarklet rows oldest-first", () => {
+    const orders = [1, 2, 3, 4].map((id) =>
+      order({ orderId: 100 + id, playerName: "Ellie Wen", amountCents: 1000, itemName: "AI Credits", createdAt: `2026-12-01T10:0${id}:00.000Z` }),
+    );
+    const rows = [1, 2, 3, 4].map((id) =>
+      nameGrant({ id: `cdg_row${id}`, hash: `row${id}`, name: "Ellie", amountCents: 1000, purpose: "AI Credits", createdAt: `2026-12-01T10:0${id}:30.000Z` }),
+    );
+    const preview = matchGrantsToOrders(orders, rows);
+    expect(preview.matches.map((m) => [m.orderId, m.grantId])).toEqual([
+      [101, "cdg_row1"],
+      [102, "cdg_row2"],
+      [103, "cdg_row3"],
+      [104, "cdg_row4"],
+    ]);
+    expect(preview.matches.every((m) => !m.ambiguous)).toBe(true);
+    expect(preview.warnings).toEqual([]);
+    expect(preview.unmatchedOrders).toEqual([]);
+    expect(preview.unusedGrants).toEqual([]);
+  });
+
+  test("pairs identical CLI orders from one buyer without asking for a human check", () => {
+    const orders = [1, 2, 3, 4].map((id) =>
+      order({ orderId: 200 + id, amountCents: 1000, itemName: "AI Credits", createdAt: `2026-12-01T10:0${id}:00.000Z` }),
+    );
+    const grants = [1, 2, 3, 4].map((id) =>
+      grant({ id: `cdg_cli${id}`, hash: `cli${id}`, amountCents: 1000, purpose: "AI Credits", createdAt: `2026-12-01T10:0${id}:30.000Z` }),
+    );
+    const preview = matchGrantsToOrders(orders, grants);
+    expect(preview.matches).toHaveLength(4);
+    expect(preview.matches.every((m) => !m.ambiguous)).toBe(true);
+  });
+
+  test("keeps a one-order, two-grant group ambiguous", () => {
+    const preview = matchGrantsToOrders(
+      [order({ orderId: 1, amountCents: 1000 })],
+      [grant({ id: "cdg_a", hash: "a", amountCents: 1000 }), grant({ id: "cdg_b", hash: "b", amountCents: 1000, createdAt: "2026-11-03T00:00:00.000Z" })],
+    );
+    expect(preview.matches).toHaveLength(1);
+    expect(preview.matches[0]?.ambiguous).toBe(true);
+  });
+
+  test("reports orders with no buyer email instead of dropping them", () => {
+    const preview = matchGrantsToOrders([order({ orderId: 7, email: "" })], [grant()]);
+    expect(preview.unmatchedOrders).toHaveLength(1);
+    expect(preview.unmatchedOrders[0]).toMatchObject({ orderId: 7, reason: "No buyer email on file." });
   });
 
   test("does not auto-pair on amount/item alone", () => {

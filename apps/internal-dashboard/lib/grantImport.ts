@@ -69,6 +69,12 @@ export interface GrantImportMatch {
   hcbName: string;
   /** Set when more than one order/grant shares the same email and amount. */
   note: string;
+  /**
+   * True when the pairing is a real guess (the owner should check the link
+   * before marking). Identical orders from one buyer are not a guess, so they
+   * stay checked by default even though `note` explains the pairing.
+   */
+  ambiguous: boolean;
 }
 
 export interface GrantImportWarning {
@@ -608,6 +614,53 @@ function matchNameGrants(orders: GrantImportOrder[], grants: HcbGrant[]): NamePa
       grantCreatedAt: proposal.grant.createdAt,
       hcbName: proposal.grant.name,
       note: `Matched by HCB name + amount (${proposal.grant.name} → ${proposal.order.playerName}).`,
+      ambiguous: false,
+    });
+  }
+
+  // Phase 1b: one buyer who ordered the same thing several times (4 separate
+  // $10 AI credit orders, say) ties every grant against every order. Those
+  // orders are interchangeable, so pair them oldest-first. Only when every
+  // tied order has the same buyer email, name, item and amount: two different
+  // people who share a display name still stay ambiguous below.
+  for (const grant of [...grants].sort(byGrant)) {
+    if (matchedGrants.has(grant.id)) continue;
+    const named = candidatesFor(grant)
+      .filter((candidate) => candidate.name >= 2)
+      .sort((a, b) => b.name - a.name || b.item - a.item || byOrder(a.order, b.order));
+    const top = named[0];
+    if (!top) continue;
+    const tied = named.filter((candidate) => candidate.name === top.name);
+
+    const first = tied[0]!.order;
+    const sameBuyer = tied.every(({ order }) =>
+      order.email.trim().toLowerCase() === first.email.trim().toLowerCase() &&
+      normalizeWords(order.playerName).join(" ") === normalizeWords(first.playerName).join(" ") &&
+      normalizeItem(order.itemName) === normalizeItem(first.itemName),
+    );
+    if (!sameBuyer) continue;
+
+    const picked = [...tied].sort((a, b) => byOrder(a.order, b.order))[0]!.order;
+    const index = remaining.indexOf(picked);
+    if (index < 0) continue;
+    remaining.splice(index, 1);
+    matchedGrants.add(grant.id);
+    matches.push({
+      orderId: picked.orderId,
+      playerName: picked.playerName,
+      itemName: picked.itemName,
+      quantity: picked.quantity,
+      amountCents: picked.amountCents,
+      status: picked.status,
+      grantId: grant.id,
+      grantLink: `${HCB_GRANT_LINK_PREFIX}${grant.hash}`,
+      purpose: grant.purpose,
+      grantCreatedAt: grant.createdAt,
+      hcbName: grant.name,
+      note: tied.length > 1
+        ? `Paired oldest-first with ${tied.length} identical orders from this buyer (${grant.name} → ${picked.playerName}).`
+        : `Matched by HCB name + amount (${grant.name} → ${picked.playerName}).`,
+      ambiguous: false,
     });
   }
 
@@ -686,9 +739,21 @@ export function matchGrantsToOrders(
   const orderGroups = new Map<string, GrantImportOrder[]>();
   const grantGroups = new Map<string, HcbGrant[]>();
 
+  // Orders that can't be paired by email are reported, not dropped, so the
+  // owner sees them and the name pass below still gets a chance at them.
+  const unpairable: GrantImportUnmatchedOrder[] = [];
   for (const order of orders) {
     const email = order.email.trim().toLowerCase();
-    if (!email || !Number.isSafeInteger(order.amountCents) || order.amountCents <= 0) continue;
+    if (!Number.isSafeInteger(order.amountCents) || order.amountCents <= 0 || !email) {
+      unpairable.push({
+        orderId: order.orderId,
+        playerName: order.playerName,
+        itemName: order.itemName,
+        amountCents: order.amountCents,
+        reason: !email ? "No buyer email on file." : "This order has no valid amount.",
+      });
+      continue;
+    }
     const key = groupKey(email, order.amountCents);
     const group = orderGroups.get(key);
     if (group) group.push(order);
@@ -704,7 +769,7 @@ export function matchGrantsToOrders(
 
   const matches: GrantImportMatch[] = [];
   const warnings: GrantImportWarning[] = [];
-  const unmatchedOrders: GrantImportUnmatchedOrder[] = [];
+  const unmatchedOrders: GrantImportUnmatchedOrder[] = [...unpairable];
   const unusedGrants: GrantImportUnusedGrant[] = [];
 
   const unused = (grant: HcbGrant): GrantImportUnusedGrant => ({
@@ -737,6 +802,12 @@ export function matchGrantsToOrders(
       }
       continue;
     }
+
+    // Same buyer, same amount, same item, and as many grants as orders: any
+    // pairing is equally right, so the rows don't need a human check.
+    const identicalGroup =
+      groupOrders.length === groupGrants.length &&
+      groupOrders.every((order) => normalizeItem(order.itemName) === normalizeItem(groupOrders[0]!.itemName));
 
     const remaining = [...groupGrants];
     const leftovers: GrantImportOrder[] = [];
@@ -787,6 +858,7 @@ export function matchGrantsToOrders(
         note: groupOrders.length > 1 || groupGrants.length > 1
           ? "Another order or grant shares this email and amount. Check this link before marking."
           : "",
+        ambiguous: groupOrders.length > 1 || groupGrants.length > 1 ? !identicalGroup : false,
       });
     }
 

@@ -6251,14 +6251,17 @@ interface GrantOrderForSettlement {
   item_name: string;
 }
 
-// Shared finish line for both the order page and the Grant CSV. settleGrant
-// closes the order and pays the grant payout (2 pixels) atomically; then the
-// buyer is told to check their email and the payout DM goes to the fulfiller.
+// Shared finish line for the order page, the single Grant CSV follow-up and the
+// HCB import. settleGrant closes the order and pays the grant payout (2 pixels)
+// atomically; then the buyer is told to check their email. The fulfiller gets
+// a payout DM per grant here, but a bulk run passes fulfillerDm=false and sends
+// one summary DM at the end instead (see markImportedGrants).
 async function completeGrant(
   access: AdminAccess,
   order: GrantOrderForSettlement,
   grantLink: string,
   actualCostUsd: number,
+  fulfillerDm = true,
 ): Promise<boolean> {
   const settled = await settleGrant(
     order.id, grantLink, actualCostUsd, access.session.slackId, actorName(access), GRANT_FULFILLMENT_PAYOUT_PIXELS,
@@ -6291,13 +6294,15 @@ async function completeGrant(
   }
   await logOrderAction(order.id, "grant_sent", `grant ${grantLink} , cost $${actualCostUsd}`, actorName(access), order);
 
-  try {
-    await dmUser(
-      access.session.slackId,
-      `You earned ${GRANT_FULFILLMENT_PAYOUT_PIXELS} pixels for sending the "${settled.itemName}" grant. Thanks for keeping orders moving!`,
-    );
-  } catch (err) {
-    console.error("sendGrant (fulfillment payout DM)", err instanceof Error ? err.message : err);
+  if (fulfillerDm) {
+    try {
+      await dmUser(
+        access.session.slackId,
+        `You earned ${GRANT_FULFILLMENT_PAYOUT_PIXELS} pixels for sending the "${settled.itemName}" grant. Thanks for keeping orders moving!`,
+      );
+    } catch (err) {
+      console.error("sendGrant (fulfillment payout DM)", err instanceof Error ? err.message : err);
+    }
   }
   revalidatePath("/fulfillment");
   revalidatePath("/fulfillment/grants");
@@ -6351,6 +6356,7 @@ async function settleGrantForOwner(
   grantLink: string,
   actualCostUsd: number,
   source: string,
+  fulfillerDm = true,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { data: order } = await db
     .from("shop_orders")
@@ -6394,6 +6400,7 @@ async function settleGrantForOwner(
     { id: orderId, user_id: order.user_id as string, item_name: order.item_name as string },
     grantLink,
     actualCostUsd,
+    fulfillerDm,
   );
   return settled ? { ok: true } : { ok: false, reason: "The order could not be settled; reload and try again." };
 }
@@ -6542,12 +6549,15 @@ export const markImportedGrants = guardedAction(
       }
 
       try {
+        // Buyers still get their own DM per order, but the fulfiller gets one
+        // summary below instead of a payout DM for every grant.
         const result = await settleGrantForOwner(
           access,
           selection.orderId,
           grantLink,
           row.amountCents / 100,
           "the HCB grant import",
+          false,
         );
         if (!result.ok) {
           skipped.push({ orderId: selection.orderId, reason: result.reason });
@@ -6558,6 +6568,18 @@ export const markImportedGrants = guardedAction(
       } catch (e) {
         console.error("markImportedGrants", selection.orderId, (e as Error).message);
         skipped.push({ orderId: selection.orderId, reason: "Unexpected error; check this order by hand." });
+      }
+    }
+
+    if (marked > 0) {
+      const pixels = marked * GRANT_FULFILLMENT_PAYOUT_PIXELS;
+      try {
+        await dmUser(
+          access.session.slackId,
+          `You earned ${pixels} pixels for sending ${marked} grant${marked === 1 ? "" : "s"} from the HCB import (${GRANT_FULFILLMENT_PAYOUT_PIXELS} each). Thanks for keeping orders moving!`,
+        );
+      } catch (err) {
+        console.error("markImportedGrants (fulfillment payout DM)", err instanceof Error ? err.message : err);
       }
     }
 
