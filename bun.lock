@@ -24,12 +24,12 @@
         "d3-shape": "^3.2.1",
         "motion": "^14.14.0",
         "next": "16.4.6",
-        "postgres": "^3.4.9",
+        "postgres": "^3.4.10",
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "recharts": "3.11.3",
         "sharp": "^0.35.6",
-        "tailwind-merge": "^3.7.1",
+        "tailwind-merge": "^3.7.2",
       },
       "devDependencies": {
         "@tailwindcss/postcss": "^4.3.5",
@@ -58,7 +58,7 @@
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "server-only": "^0.0.1",
-        "tailwind-merge": "^3.7.1",
+        "tailwind-merge": "^3.7.2",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -78,7 +78,7 @@
         "@slack/bolt": "^4.7.3",
         "axios": "^1.21.1",
         "express": "^5.3.0",
-        "postgres": "^3.4.9",
+        "postgres": "^3.4.10",
         "sharp": "^0.35.6",
       },
       "devDependencies": {
@@ -98,7 +98,7 @@
         "drizzle-orm": "^0.45.4",
         "express": "^4.22.3",
         "jsonwebtoken": "^9.0.3",
-        "postgres": "^3.4.9",
+        "postgres": "^3.4.10",
         "sharp": "^0.35.6",
         "ws": "^8.23.1",
         "zod": "^4.6.7",
@@ -819,7 +819,7 @@
 
     "postcss": ["postcss@8.5.29", "", { "dependencies": { "nanoid": "^3.3.19", "picocolors": "^1.1.1", "source-map-js": "^1.2.2" } }, "sha512-49cGhUbXj8Qenv0iTMxA1cFBzxXoctpC9Ujd77t1WcbJIr6nF/eI7g/8MgxrYldFRuAXvja7xQRwavoW7kgrxQ=="],
 
-    "postgres": ["postgres@3.4.9", "", {}, "sha512-GD3qdB0x1z9xgFI6cdRD6xu2Sp2WCOEoe3mtnyB5Ee0XrrL5Pe+e4CCnJrRMnL1zYtRDZmQQVbvOttLnKDLnaw=="],
+    "postgres": ["postgres@3.4.10", "", {}, "sha512-BqCyGqTstLoPKOVRaSRpMfxqyLo7vT0Emnj2w+qUBXoMotWHHj9Vau7+7zYkqaY6OgNAJHGxo59OrcUnOqqJnQ=="],
 
     "proxy-addr": ["proxy-addr@2.0.8", "", { "dependencies": { "forwarded": "0.2.0", "ipaddr.js": "1.9.1" } }, "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ=="],
 
@@ -897,7 +897,7 @@
 
     "styled-jsx": ["styled-jsx@5.1.6", "", { "dependencies": { "client-only": "0.0.1" }, "peerDependencies": { "react": ">= 16.8.0 || 17.x.x || ^18.0.0-0 || ^19.0.0-0" } }, "sha512-qSVyDTeMotdvQYoHWLNGwRFJHC+i+ZvdBRYosOFgC+Wg1vx4frN2/RG/NA7SYqqvKNLf39P2LSRA2pu6n0XYZA=="],
 
-    "tailwind-merge": ["tailwind-merge@3.7.1", "", {}, "sha512-v7y4BV4FUlO8exj/4M5UXKeoowDiuugVUg3tkMNIyOUCOHy5xp8+5aWQeXCtZ2491sUV1YPsVeM9EveZ6/xuZQ=="],
+    "tailwind-merge": ["tailwind-merge@3.7.3", "", {}, "sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ=="],
 
     "tailwindcss": ["tailwindcss@4.3.5", "", {}, "sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ=="],
 
