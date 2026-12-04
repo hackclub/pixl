@@ -13,6 +13,21 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # These need a dedicated migration (Express 5 routing, postgres.js 4,
+      # and a Bolt 5 upgrade for the Slack SDK), not a drive-by bump.
+      - dependency-name: express
+        update-types:
+          - version-update:semver-major
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "@slack/web-api"
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "@slack/types"
+        update-types:
+          - version-update:semver-major
 
   # Standalone lockfiles used by the per-app Docker builds.
   - package-ecosystem: bun
@@ -24,6 +39,13 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: express
+        update-types:
+          - version-update:semver-major
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: docker
     directories:
