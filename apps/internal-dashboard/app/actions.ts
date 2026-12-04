@@ -6224,8 +6224,8 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
         await dmUser(
           buyer.slack_id,
           tracking
-            ? `📦 Update on your "${order.item_name}" order: ${tracking}\n\n${showOffLine}`
-            : `📦 Your "${order.item_name}" order was sent! There's no tracking for this one, so keep an eye out for it.\n\n${showOffLine}`,
+            ? `📦 Update on your "${order.item_name}" order #${id}: ${tracking}\n\n${showOffLine}`
+            : `📦 Your "${order.item_name}" order #${id} was sent! There's no tracking for this one, so keep an eye out for it.\n\n${showOffLine}`,
         );
       } catch (err) {
         console.error("fulfillOrder DM", err instanceof Error ? err.message : err);
@@ -6289,7 +6289,7 @@ async function completeGrant(
     try {
       await dmUser(
         buyer.slack_id,
-        `🎁 Your "${order.item_name}" grant was sent! Check your email for the HCB grant invite.\n\nGrant: ${canonicalGrantLink}`,
+        `🎁 Your "${order.item_name}" grant (order #${order.id}) was sent! Check your email for the HCB grant invite.\n\nGrant: ${canonicalGrantLink}`,
       );
     } catch (err) {
       console.error("sendGrant DM", err instanceof Error ? err.message : err);
