@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeClaimedHours, round1 } from "./hours";
+import { computeClaimedHours, computeMemberHours, round1 } from "./hours";
 
 describe("computeClaimedHours and round1", () => {
   test("computes claimed hours with tenths precision and avoids float addition errors", () => {
@@ -24,8 +24,36 @@ describe("computeClaimedHours and round1", () => {
       ],
     });
     // rawTracked = 10h, rawOwnerJournal = 4h => hackatimeOnly = 6h.
-    // approved journals = 2h + 1h = 3h. Total = 6h + 3h = 9h.
-    expect(hours).toBe(9);
+    // The owner's approved journals = 2h; the teammate's 1h is theirs, not the
+    // owner's. Total = 6h + 2h = 8h.
+    expect(hours).toBe(8);
+  });
+
+  test("a teammate's deflated journal never changes the owner's hours", () => {
+    const hours = computeClaimedHours({
+      hackatimeSeconds: 36000, // 10h
+      ownerUserId: "owner1",
+      journals: [
+        { user_id: "owner1", hours: 5, approved_hours: 0 },
+        { user_id: "collab1", hours: 2.5, approved_hours: 0 },
+        { user_id: "collab1", hours: 1.5, approved_hours: 0 },
+      ],
+    });
+    // 10h tracked + owner's journal deflated to 0h. Teammate entries are ignored.
+    expect(hours).toBe(10);
+  });
+
+  test("a teammate's hours are their Hackatime plus their own deflated journals", () => {
+    const hours = computeMemberHours({
+      hackatimeSeconds: 36000, // 10h
+      journals: [
+        { hours: 2.5, approved_hours: 0 },
+        { hours: 1.5, approved_hours: 1 },
+        { hours: 2 },
+      ],
+    });
+    // 10h tracked + 0h + 1h + 2h (no deflation) = 13h.
+    expect(hours).toBe(13);
   });
 
   test("raw option returns un-deflated journal hours", () => {

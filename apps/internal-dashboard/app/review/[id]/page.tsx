@@ -455,7 +455,7 @@ export default async function ReviewDetail({
       name: builderNameFor(access, c.users, { fallback: c.user_id }),
       hackatimeHours: cHackatimeHours,
       journalHours: cJournalHours,
-      claimedHours: cHackatimeHours > 0 ? cHackatimeHours : cJournalHours,
+      claimedHours: round1(cHackatimeHours + cJournalHours),
     };
   });
   // Legal name for owners/final reviewers only (builderNameFor); a first-pass

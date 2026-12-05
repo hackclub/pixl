@@ -86,7 +86,7 @@ import {
 import { buildAuditNote, parseAuditNote, TECHNICAL_FEATURES_MIN } from "@/lib/auditNote";
 import { activeReviewClaim } from "@/lib/reviewClaimState";
 import { mustPreserveApprovedProjectTerms } from "@/lib/earnedProject";
-import { computeClaimedHours, round1 } from "@/lib/hours";
+import { computeClaimedHours, computeMemberHours, round1 } from "@/lib/hours";
 import { decryptPII } from "@/lib/crypto";
 import { buildAirtableFields, duplicateOverrideNote, newHoursOnly, pushProjectRecord } from "@/lib/airtable";
 import { withAgeOverride } from "@/lib/ageOverrides";
@@ -536,38 +536,6 @@ async function recordSettledPayout(
 
 const ASSIGNMENT_FORFEIT_REASON = "did not review the resubmission within 3 days";
 
-// The pixel for a first request for changes is set aside, not paid: it sits
-// 'pending' until the assigned reviewer approves the project (see the
-// first-pass approval branch of reviewProject, which releases it through
-// settleFirstPassPayouts), and is forfeited if they let their 3 days run out
-// (voidFirstPassPayouts, from the review-assignments cron or the next verdict).
-// No DM and no credit yet. Skipped for an excluded reviewer and when the
-// configured rate is 0, same as recordSettledPayout.
-async function recordHeldChangesPayout(
-  projectId: number,
-  access: AdminAccess,
-  projectName: string,
-): Promise<void> {
-  if (DM_EXCLUDED_SLACK_IDS.has(access.session.slackId)) return;
-  const { full, blitzApplied } = await payoutBasePixels("needs_changes");
-  if (full <= 0) return;
-  const { error } = await db.from("review_payouts").insert({
-    project_id: projectId,
-    reviewer: actorName(access),
-    reviewer_slack_id: access.session.slackId,
-    verdict: "needs_changes",
-    status: "pending",
-    full_pixels: full,
-    paid_pixels: 0,
-    blitz_applied: blitzApplied,
-  });
-  if (error) {
-    console.error("held changes payout insert failed", error.message);
-    return;
-  }
-  await dmChangesHeld(access.session.slackId, projectName, full);
-}
-
 // Hands the pixels this verdict paid to the page the reviewer lands on next
 // (ReviewCelebration reads and clears it): a short-lived, JS-readable cookie.
 // Set even when the verdict paid nothing, the celebration then just says the
@@ -731,10 +699,10 @@ async function notifyInApp(userId: string, title: string, body: string): Promise
   if (error) console.error("review notification failed", error.message);
 }
 
-// Same "hackatime if tracked, else journal" source as claimedHoursFor(), but
-// scoped to one collaborator's own journal entries and their own tracked
-// Hackatime seconds (project_collaborators.hackatime_seconds), not the
-// project as a whole.
+// Same rule as claimedHoursFor() (the owner's): tracked Hackatime plus the
+// journal entries after deflation, but scoped to one collaborator's own
+// journal entries and their own tracked Hackatime seconds
+// (project_collaborators.hackatime_seconds), not the project as a whole.
 async function claimedHoursForCollaborator(
   projectId: number,
   userId: string,
@@ -745,12 +713,7 @@ async function claimedHoursForCollaborator(
     .select("hours, approved_hours")
     .eq("project_id", projectId)
     .eq("user_id", userId);
-  const journalHours =
-    Math.round(
-      (journals ?? []).reduce((s, j) => s + (Number(j.approved_hours ?? j.hours) || 0), 0) * 10,
-    ) / 10;
-  const hackatimeHours = Math.round(((hackatimeSeconds || 0) / 3600) * 10) / 10;
-  return hackatimeHours > 0 ? hackatimeHours : journalHours;
+  return computeMemberHours({ hackatimeSeconds, journals: journals ?? [] });
 }
 
 // Deflate (never inflate) a single journal entry's credited hours, straight
@@ -1460,18 +1423,11 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     // An assignee who let their 3 days run out forfeits the pixel they held.
     if (stage === "shipped" && staleAssignee && !activeAssignee)
       await voidFirstPassPayouts(projectId, ASSIGNMENT_FORFEIT_REASON);
-    const takesAssignment = stage === "shipped" && !own && !access.isOwner && !activeAssignee;
-    const assignFields = takesAssignment
-      ? {
-          assigned_reviewer_slack_id: access.session.slackId,
-          assigned_at: new Date().toISOString(),
-          assignment_reminded_at: null,
-        }
-      : {};
-    // The assignee is DMed when the maker re-ships (the server's resubmit DM).
-    const notifySlack = takesAssignment
-      ? access.session.slackId
-      : activeAssignee || (formData.get("notifyOnResubmit") === "1" ? access.session.slackId : "");
+    // Reviewers no longer take a project over by requesting changes: it goes
+    // back to the shared queue when the maker re-ships, and the request pays
+    // out at once (old system).
+    const notifySlack =
+      activeAssignee || (formData.get("notifyOnResubmit") === "1" ? access.session.slackId : "");
     // A project shipped after the deadline is the one post-deadline resubmit
     // (the server refuses any other ship), so another request for changes on it
     // is final: the project is rejected for good instead of bounced back.
@@ -1504,7 +1460,6 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
         review_draft_by: "",
         review_draft_at: null,
         reverted_at: null,
-        ...assignFields,
         notify_reviewer_slack_id: notifySlack,
       })
       .eq("id", projectId)
@@ -1539,8 +1494,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
         .select("verdict, status")
         .eq("project_id", projectId);
       if (earnsChangesHold(priorPayouts ?? [])) {
-        if (takesAssignment) await recordHeldChangesPayout(projectId, access, project.name);
-        else if (!activeAssignee)
+        if (!activeAssignee)
           rewardPx = await recordSettledPayout(projectId, access, "needs_changes", project.name);
       } else {
         // A later request for changes pays nothing, but Pixo still says thanks.
