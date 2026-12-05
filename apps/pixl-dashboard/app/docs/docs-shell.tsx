@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { NavItem } from "@/lib/docs";
 import { cn } from "@/lib/cn";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 import { TopRail, type RailStats } from "@/components/top-rail";
 import { buttonVariants } from "@/components/ui/primitives";
 
@@ -195,6 +196,37 @@ export function DocsShell({
             );
           })}
         </nav>
+        {/* Kept below the docs list so it reads as a poster on the way out,
+            not another manual page. */}
+        <a
+          href={phantomUrl("docs_sidebar")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(
+            "mx-[6px] mt-[18px] flex items-center gap-[10px] border-2 border-stroke bg-[#0b0b0c] px-[10px] py-[9px] text-[#efeee9] no-underline",
+            "transition-transform duration-150 ease-out hover:-translate-x-[1px] hover:-translate-y-[1px]",
+          )}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/phantom/hack-club-flag.png"
+            alt=""
+            aria-hidden="true"
+            className="phantom-flag w-[34px] shrink-0 brightness-[1.6] contrast-[1.05] grayscale opacity-85"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="phantom-wordmark-solid block text-[19px] leading-[.9]">PHANTOM</span>
+            <span className="mt-[4px] block font-sans text-[10px] leading-[1.35] text-[#efeee9]/65">
+              Escape-room YSWS
+              <br />
+              IRL + online &middot; {PHANTOM_DATES}
+            </span>
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-[13px] text-[#efeee9]/60">
+            &#8599;
+          </span>
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
       </aside>
 
       {/* The page renders both remaining grid columns (the article and the

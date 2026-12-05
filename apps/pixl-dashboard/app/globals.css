@@ -156,6 +156,15 @@ html[data-font="phantom"] body *:not(code,pre,kbd,samp,code *,pre *,.phantom-wor
   color:transparent;
   animation:phantom-sheen 9s ease-in-out infinite;
 }
+/* Solid lockup for small promos. Animated background-clip:text can drop out
+   inside animated wrappers in some Chromium builds, and at 15-20px the sheen
+   is invisible anyway. */
+.phantom-wordmark-solid{
+  font-family:"Instrument Serif",ui-serif,Georgia,serif;
+  font-style:italic;
+  letter-spacing:-.015em;
+  color:#efeee9;
+}
 @keyframes phantom-sheen{
   0%,62%{background-position:100% 0}
   100%{background-position:0 0}

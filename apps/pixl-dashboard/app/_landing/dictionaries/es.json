@@ -597,5 +597,9 @@
   "team": {
     "by": "creado por",
     "sponsors": "patrocinadores"
+  },
+  "phantom": {
+    "after": "Después de Pixl",
+    "short": "YSWS de escape room · IRL + online · 12–14 feb."
   }
 }

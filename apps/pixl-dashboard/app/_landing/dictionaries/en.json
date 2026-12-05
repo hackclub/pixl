@@ -597,5 +597,9 @@
   "team": {
     "by": "made by",
     "sponsors": "sponsors"
+  },
+  "phantom": {
+    "after": "After Pixl",
+    "short": "Escape-room YSWS · IRL + online · Feb 12–14"
   }
 }

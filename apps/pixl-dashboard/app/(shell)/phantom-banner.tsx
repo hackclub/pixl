@@ -2,13 +2,13 @@
 
 import { useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 
 // A cross-promo for Phantom, Hack Club's escape-room hackathon in Philadelphia.
 // It lives in the shell so every signed-in page gets it, but it is one slim
 // strip and remembers a dismissal, so it never becomes furniture.
 const DISMISS_KEY = "pixl_phantom_banner_dismissed_v1";
-const PHANTOM_URL =
-  "https://phantom.hackclub.com/?utm_source=pixl&utm_medium=dashboard_banner&utm_campaign=phantom";
+const PHANTOM_URL = phantomUrl("dashboard_banner");
 
 export function PhantomBanner() {
   const [dismissed, setDismissed] = useState(false);
@@ -57,7 +57,7 @@ export function PhantomBanner() {
 
   return (
     <section
-      aria-label="Phantom, an escape room hackathon by Hack Club"
+      aria-label="Phantom, an escape-room YSWS by Hack Club"
       className="relative mx-auto mt-3 max-w-[1120px] overflow-hidden border-2 border-stroke bg-[#0b0b0c] text-[#efeee9] shadow-[4px_4px_0_var(--stroke)]"
     >
       <video
@@ -103,10 +103,10 @@ export function PhantomBanner() {
 
         <div className="min-w-0 flex-1 [text-shadow:0_1px_3px_rgba(0,0,0,.6)] min-[1200px]:border-l min-[1200px]:border-[#efeee9]/20 min-[1200px]:pl-5">
           <p className="text-[15px] font-semibold leading-[1.25] sm:text-[17px]">
-            An escape room hackathon in Philadelphia.
+            Pixl ended. Next up: Phantom, an escape-room YSWS.
           </p>
           <p className="mt-1 font-mono text-[10px] uppercase leading-[1.45] tracking-[.11em] text-[#efeee9]/70">
-            Feb 12&ndash;14, 2027 &middot; build 50 hours &middot; earn your invite
+            IRL in Philadelphia + online &middot; {PHANTOM_DATES} &middot; earn your invite
           </p>
         </div>
 

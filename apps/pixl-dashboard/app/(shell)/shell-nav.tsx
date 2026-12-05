@@ -9,6 +9,7 @@ import { TopRail } from "@/components/top-rail";
 import { Button, buttonVariants } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { clearPlayerLocalState } from "@/lib/local-state";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 import { ICONS, MOBILE_PRIMARY, MORE_ICON, NAV_GROUPS } from "./nav-data";
 
 // Below 900px the sidebar becomes a bottom dock: secondary links hide there
@@ -148,6 +149,18 @@ export function ShellNav({
                     <span>{i.label}</span>
                   </Link>
                 ))}
+                <a
+                  href={phantomUrl("dashboard_mobile_sheet")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    sheetLinkClass,
+                    "bg-[#0b0b0c] text-[#efeee9] hover:bg-[#17171a] hover:text-[#efeee9]",
+                  )}
+                >
+                  <span className="phantom-wordmark-solid text-[18px] leading-none">PHANTOM</span>
+                  <span className="text-[9px] uppercase tracking-[.06em] opacity-70">{PHANTOM_DATES} &#8599;</span>
+                </a>
               </div>
             </div>
           ) : null}
@@ -164,6 +177,35 @@ export function ShellNav({
           >
             <span>◄</span>{" "}
             PLAY THE GAME
+          </a>
+          {/* A small poster for the other Hack Club event, kept out of the
+              page body so it survives dismissing the top banner. */}
+          <a
+            href={phantomUrl("dashboard_sidebar")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              "flex items-center gap-[8px] border-2 border-stroke bg-[#0b0b0c] px-[8px] py-[7px] text-[#efeee9] no-underline",
+              "transition-colors duration-[130ms] hover:bg-[#1a1a1f]",
+            )}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/phantom/hack-club-flag.png"
+              alt=""
+              aria-hidden="true"
+              className="phantom-flag w-[30px] shrink-0 brightness-[1.6] contrast-[1.05] grayscale opacity-85"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="phantom-wordmark-solid block text-[16px] leading-[.9]">PHANTOM</span>
+              <span className="mt-[3px] block font-sans text-[10px] leading-[1.25] tracking-[.04em] text-[#efeee9]/65 uppercase">
+                Escape-room YSWS · IRL + online
+              </span>
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-[12px] text-[#efeee9]/60">
+              &#8599;
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
           </a>
           {/* Clears journal drafts and tour progress from this browser, then posts. */}
           <form action="/api/auth/logout" method="post" onSubmit={() => clearPlayerLocalState()}>

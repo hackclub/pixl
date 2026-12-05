@@ -1,4 +1,5 @@
 import { cn } from "@/lib/cn";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 import { loginUrl } from "@/lib/urls";
 
 // [@media(max-height:620px)]: short viewports (landscape phones) get a
@@ -53,6 +54,26 @@ export function Gate({ next, error }: { next: string; error?: string | null }) {
             Log In
           </a>
         </div>
+        {/* One quiet line for the other Hack Club event in the room. */}
+        <a
+          href={phantomUrl("login_gate")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(
+            "mt-[22px] inline-flex max-w-[36em] flex-wrap items-center justify-center gap-x-[8px] gap-y-[4px]",
+            "text-[13px] leading-[1.5] text-[#6b5c46] transition-colors hover:text-black",
+            "[@media(max-height:620px)]:mt-[14px] [@media(max-height:620px)]:text-[12px]",
+          )}
+        >
+          <span className="inline-flex items-center bg-[#0b0b0c] px-[6px] py-[3px]">
+            <span className="phantom-wordmark-solid text-[15px] leading-none">PHANTOM</span>
+          </span>
+          <span>
+            An escape-room YSWS in Philadelphia + online &middot; {PHANTOM_DATES}{" "}
+            <span aria-hidden="true">&#8599;</span>
+          </span>
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
       </div>
     </div>
   );

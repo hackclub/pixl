@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { phantomUrl } from "@/lib/phantom";
 import { useLocale } from "./LocaleProvider";
 
 // The bar is fixed and has no backdrop, so section content used to slide under
@@ -52,6 +53,15 @@ export function Menu() {
         />
       </a>
       <div className="flex gap-2 sm:gap-3 mr-3 lg:mr-6">
+        <a
+          href={phantomUrl("landing_menu")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-pixel h-min text-center border-t-0 px-2 py-1.5 text-base sm:px-3 sm:text-xl lg:text-2xl bg-[#0b0b0c] hover:bg-[#2b2b33] text-[#F5EED2] cursor-pointer border-black border-r-4 border-l-2 border-b-4 transition-colors"
+        >
+          phantom <span aria-hidden="true">&#8599;</span>
+          <span className="sr-only"> (Hack Club&apos;s next YSWS, opens in a new tab)</span>
+        </a>
         <Link
           href="/docs"
           className="font-pixel h-min text-center border-t-0 px-3 py-1.5 text-lg sm:text-xl lg:text-2xl bg-[#ff8c37] hover:bg-[#ffa45c] text-[#F5EED2] cursor-pointer border-black border-r-4 border-l-2 border-b-4 transition-colors"

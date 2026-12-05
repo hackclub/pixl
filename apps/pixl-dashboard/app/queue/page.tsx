@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, buttonVariants, panel, wrap } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 import { publicQueueStats } from "@/lib/queue-stats";
 import { QueueBackLink } from "./back-link";
 
@@ -82,6 +83,30 @@ function QueueFrame({ children }: { children: React.ReactNode }) {
         </nav>
       </header>
       <div className="mx-auto max-w-[780px]">{children}</div>
+      <a
+        href={phantomUrl("queue_page")}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mx-auto mt-6 flex max-w-[780px] items-center gap-3 border-2 border-stroke bg-[#0b0b0c] px-4 py-3 text-[#efeee9] no-underline shadow-drop transition-colors hover:bg-[#17171a]"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/phantom/hack-club-flag.png"
+          alt=""
+          aria-hidden="true"
+          className="phantom-flag w-[40px] shrink-0 brightness-[1.6] contrast-[1.05] grayscale opacity-85"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="phantom-wordmark-solid block text-[20px] leading-[.85]">PHANTOM</span>
+          <span className="mt-1 block text-[12px] leading-[1.35] text-[#efeee9]/70">
+            Escape-room YSWS &middot; IRL + online &middot; {PHANTOM_DATES}
+          </span>
+        </span>
+        <span aria-hidden="true" className="shrink-0 text-[14px] text-[#efeee9]/60">
+          &#8599;
+        </span>
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
       <footer className="mx-auto mt-8 max-w-[780px] border-t-2 border-stroke pt-3 text-[12px] text-faint">
         Official Pixl review queue stats. Aggregate only - never project positions or identities.
       </footer>

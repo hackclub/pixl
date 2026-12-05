@@ -1,5 +1,6 @@
 "use client";
 import { motion } from "framer-motion";
+import { phantomUrl } from "@/lib/phantom";
 import { useLocale } from "./LocaleProvider";
 
 const container = {
@@ -143,6 +144,7 @@ export function Footer() {
             {t.hackClub}
           </motion.p>
           {[
+            { label: "Phantom", href: phantomUrl("landing_footer") },
             { label: t.philosophy, href: "https://hackclub.com/philosophy/" },
             { label: t.ourTeamAndBoard, href: "https://hackclub.com/team/" },
             { label: t.branding, href: "https://hackclub.com/brand/" },

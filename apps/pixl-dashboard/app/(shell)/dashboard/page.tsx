@@ -4,6 +4,7 @@ import Link from "next/link";
 import { config } from "@/app/_generated/config";
 import { badgeVariants, buttonVariants, pageSub, pageTitle } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
+import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
 import { publicQueueStats } from "@/lib/queue-stats";
 import { serverApi } from "@/lib/server-api";
 import {
@@ -444,6 +445,31 @@ export default async function DashboardPage() {
           <span className="mt-1 block text-sm leading-[1.45] text-dim">See what others shipped</span>
         </Link>
       </nav>
+
+      <a
+        href={phantomUrl("dashboard_page")}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-4 flex flex-wrap items-center gap-4 border-2 border-stroke bg-[#0b0b0c] px-5 py-4 text-[#efeee9] no-underline shadow-drop transition-colors hover:bg-[#17171a] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/phantom/hack-club-flag.png"
+          alt=""
+          aria-hidden="true"
+          className="phantom-flag w-[52px] shrink-0 brightness-[1.6] contrast-[1.05] grayscale opacity-85"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="phantom-wordmark-solid block text-[24px] leading-[.85]">PHANTOM</span>
+          <span className="mt-1 block text-[13.5px] leading-[1.4] text-[#efeee9]/70">
+            Hack Club&apos;s escape-room YSWS &mdash; IRL in Philadelphia + online &middot; {PHANTOM_DATES}
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 border-2 border-[#efeee9] bg-[#efeee9] px-4 py-2 font-pixel text-xs uppercase tracking-[.5px] text-[#0b0b0c]">
+          Enter the void <span aria-hidden="true" className="ml-1">&#8599;</span>
+        </span>
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
     </>
   );
 }

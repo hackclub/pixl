@@ -6,6 +6,7 @@ import { Crew } from "./Crew";
 import { useEnded } from "./EndedProvider";
 import { config } from "@/app/_generated/config";
 import { cn } from "@/lib/cn";
+import { phantomUrl } from "@/lib/phantom";
 
 // The game lives on its own host; open it in a new tab, never proxied.
 const PLAY_URL = config.urls.play;
@@ -16,6 +17,7 @@ export function Hero() {
   const { ended } = useEnded();
   const t = dict.hero;
   const e = dict.ended;
+  const p = dict.phantom;
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useLayoutEffect(() => {
@@ -77,7 +79,7 @@ export function Hero() {
         <div className="flex flex-col items-center px-4">
           <motion.div
             className={cn(
-              "bg-[#fffaf7] border-2 border-black px-4 py-2 sm:px-5 sm:py-3 mb-4 sm:mb-6 mx-4 translate-y-4 sm:translate-y-6",
+              "bg-[#fffaf7] border-2 border-black px-4 py-2 sm:px-5 sm:py-3 mb-3 sm:mb-4 mx-4",
               ended ? "max-w-[19rem] sm:max-w-md" : "max-w-[15rem] sm:max-w-sm",
             )}
             style={{ boxShadow: "4px 4px 0px #000", rotate: "-1.5deg" }}
@@ -103,6 +105,47 @@ export function Hero() {
               )}
             </p>
           </motion.div>
+          {/* The first thing on the page after the ended notice: where Pixl
+              players go next. Kept short so it reads at a glance. */}
+          <motion.a
+            href={phantomUrl("landing_hero")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              "group mb-4 flex w-full max-w-[21rem] items-center gap-3 border-2 border-black bg-[#0b0b0c] px-3 py-2 text-[#efeee9] sm:mb-6",
+              "shadow-[4px_4px_0_#000] transition-colors duration-200 hover:bg-[#17171a] sm:max-w-md sm:px-4",
+            )}
+            style={{ rotate: "1.25deg" }}
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay: 0.55 }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/phantom/hack-club-flag.png"
+              alt=""
+              aria-hidden="true"
+              className="phantom-flag w-[34px] shrink-0 brightness-[1.6] contrast-[1.05] grayscale opacity-85 sm:w-[42px]"
+            />
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block font-mono text-[9.5px] uppercase leading-[1.4] tracking-[.18em] text-[#efeee9]/60 sm:text-[10.5px]">
+                {p.after} &#8594;
+              </span>
+              <span className="phantom-wordmark-solid mt-[2px] block text-[22px] leading-[.85] sm:text-[28px]">
+                PHANTOM
+              </span>
+              <span className="mt-[3px] block font-sans text-[10.5px] leading-[1.3] text-[#efeee9]/70 sm:text-[12px]">
+                {p.short}
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className="shrink-0 font-pixel text-[10.5px] uppercase tracking-[.12em] text-[#efeee9]/80 sm:text-[12px]"
+            >
+              ENTER &#8599;
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </motion.a>
           <motion.p
             className={cn(
               "font-pixel text-[#ec3750] text-[6rem] sm:text-[9rem] md:text-[13rem] lg:text-[16rem] select-none leading-none",
