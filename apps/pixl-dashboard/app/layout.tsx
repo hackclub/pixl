@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { JetBrains_Mono, Pixelify_Sans, Poppins } from "next/font/google";
 import { headers } from "next/headers";
 import { config } from "@/app/_generated/config";
-import { PhantomPopup } from "@/components/phantom-popup";
 import "./globals.css";
 
 // next/font self-hosts the font files at build time (served from this app's
@@ -48,10 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: PRE_PAINT }} />
       </head>
-      <body>
-        {children}
-        <PhantomPopup />
-      </body>
+      <body>{children}</body>
     </html>
   );
 }
