@@ -1656,6 +1656,232 @@ export const TOOLS: McpToolDef[] = [
       return { applied: true, fulfilled: true, new_balance_delta: payoutPixels };
     },
   }),
+
+  // ---- analytics ---------------------------------------------------------
+  defineTool({
+    name: "ship_trends",
+    title: "Ship trends",
+    description: "Ships per day over the last N days, with kind and project type breakdowns. Aggregate only, no identities. " + NO_PII,
+    requirement: "staff",
+    input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 14") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select date_trunc('day', shipped_at) as day, kind, project_type, count(*)::int as n
+           from projects
+          where shipped_at >= now() - ($1::int * interval '1 day')
+            and archived_at is null and rejected_at is null and banned_at is null
+          group by 1,2,3 order by 1 desc`,
+        [args.days ?? 14],
+      );
+      return { days: args.days ?? 14, rows: rows.map((r) => ({ day: isoOrNull(r.day), kind: safeText(r.kind, 16), project_type: safeText(r.project_type, 32), count: finiteNumber(r.n) })) };
+    },
+  }),
+
+  defineTool({
+    name: "review_turnaround",
+    title: "Review turnaround",
+    description: "Median and average hours from ship to first verdict, for projects shipped in the last N days. Aggregate only. " + NO_PII,
+    requirement: "reviewer",
+    input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 30") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select percentile_cont(0.5) within group (order by extract(epoch from (ra.created_at - p.shipped_at))/3600) as median_hours,
+                avg(extract(epoch from (ra.created_at - p.shipped_at))/3600) as avg_hours,
+                count(*)::int as n
+           from projects p
+           join review_audits ra on ra.project_id = p.id
+          where p.shipped_at >= now() - ($1::int * interval '1 day')
+            and ra.verdict in ('approved','needs_changes','first_pass_approved')`,
+        [args.days ?? 30],
+      );
+      const r = rows[0] ?? {};
+      return { days: args.days ?? 30, reviews: finiteNumber(r.n), median_hours: r.median_hours === null ? null : Math.round(finiteNumber(r.median_hours) * 10) / 10, avg_hours: r.avg_hours === null ? null : Math.round(finiteNumber(r.avg_hours) * 10) / 10 };
+    },
+  }),
+
+  defineTool({
+    name: "level_distribution",
+    title: "Player level distribution",
+    description: "How many players sit at each level band. Aggregate only, no identities. " + NO_PII,
+    requirement: "owner",
+    input: noInput,
+    run: async (_a, _args, q) => {
+      const rows = await q(`select level, count(*)::int as players from users group by level order by level`);
+      return { levels: rows.map((r) => ({ level: finiteNumber(r.level), players: finiteNumber(r.players) })) };
+    },
+  }),
+
+  defineTool({
+    name: "hackatime_by_type",
+    title: "Hackatime hours by project type",
+    description: "Total tracked hackatime hours grouped by project type, for shipped projects. Aggregate only. " + NO_PII,
+    requirement: "owner",
+    input: z.object({ days: z.number().int().min(1).max(365).optional().describe("1-365, default 90") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select project_type, coalesce(sum(hackatime_seconds),0)::bigint as seconds, count(*)::int as projects
+           from projects
+          where shipped_at >= now() - ($1::int * interval '1 day')
+            and archived_at is null and rejected_at is null and banned_at is null
+          group by project_type order by seconds desc`,
+        [args.days ?? 90],
+      );
+      return { days: args.days ?? 90, types: rows.map((r) => ({ project_type: safeText(r.project_type, 32), hours: Math.round(finiteNumber(r.seconds) / 3600 * 10) / 10, projects: finiteNumber(r.projects) })) };
+    },
+  }),
+
+  defineTool({
+    name: "bans_active",
+    title: "Active bans",
+    description: "Currently active bans: count and, per ban, the player id, expiry and who banned. Ban reasons are not included. " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select b.id, b.user_id, b.expires_at, b.created_at, b.banned_by, u.display_name
+           from bans b left join users u on u.id = b.user_id
+          where b.lifted_at is null and (b.expires_at is null or b.expires_at > now())
+          order by b.created_at desc limit $1`,
+        [args.limit ?? 50],
+      );
+      return { bans: rows.map((r) => ({ id: finiteNumber(r.id), player_id: String(r.user_id), display_name: safeText(r.display_name, 80), banned_by: safeText(r.banned_by, 80), created_at: isoOrNull(r.created_at), expires_at: isoOrNull(r.expires_at) })) };
+    },
+  }),
+
+  defineTool({
+    name: "violations_recent",
+    title: "Recent violations",
+    description: "Violation counts by kind over the last N days, plus the most recent entries (player id and kind only, no chat content). " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      days: z.number().int().min(1).max(90).optional().describe("1-90, default 30"),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const days = args.days ?? 30;
+      const [counts, recent] = await Promise.all([
+        q(`select kind, count(*)::int as n from violations where created_at >= now() - ($1::int * interval '1 day') group by kind order by n desc`, [days]),
+        q(`select v.id, v.user_id, v.kind, v.created_at, u.display_name from violations v left join users u on u.id = v.user_id where v.created_at >= now() - ($1::int * interval '1 day') order by v.created_at desc limit $2`, [days, args.limit ?? 50]),
+      ]);
+      return {
+        days,
+        by_kind: counts.map((r) => ({ kind: safeText(r.kind, 40), count: finiteNumber(r.n) })),
+        recent: recent.map((r) => ({ id: finiteNumber(r.id), player_id: String(r.user_id), display_name: safeText(r.display_name, 80), kind: safeText(r.kind, 40), at: isoOrNull(r.created_at) })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "events_active",
+    title: "Active events",
+    description: "Events currently live (between starts_at and ends_at, not stopped): type, name, window, config. " + UNTRUSTED,
+    requirement: "staff",
+    input: noInput,
+    run: async (_a, _args, q) => {
+      const rows = await q(`select id, type, name, config, starts_at, ends_at, created_by from events where starts_at <= now() and ends_at >= now() and stopped_at is null order by starts_at`);
+      return { events: rows.map((r) => ({ id: finiteNumber(r.id), type: safeText(r.type, 40), name: safeText(r.name, 120), config: r.config, starts_at: isoOrNull(r.starts_at), ends_at: isoOrNull(r.ends_at), created_by: safeText(r.created_by, 80) })) };
+    },
+  }),
+
+  defineTool({
+    name: "events_upcoming",
+    title: "Upcoming events",
+    description: "Events that have not started yet: type, name, window, config. " + UNTRUSTED,
+    requirement: "staff",
+    input: z.object({ limit: z.number().int().min(1).max(50).optional().describe("1-50, default 20") }),
+    run: async (_a, args, q) => {
+      const rows = await q(`select id, type, name, config, starts_at, ends_at from events where starts_at > now() order by starts_at limit $1`, [args.limit ?? 20]);
+      return { events: rows.map((r) => ({ id: finiteNumber(r.id), type: safeText(r.type, 40), name: safeText(r.name, 120), config: r.config, starts_at: isoOrNull(r.starts_at), ends_at: isoOrNull(r.ends_at) })) };
+    },
+  }),
+
+  defineTool({
+    name: "shop_catalog",
+    title: "Shop catalog",
+    description: "Shop items with region, price, category, active, discount window and option list. Reserved/personal items are excluded. " + UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      region: z.string().trim().max(20).optional(),
+      q: z.string().trim().min(2).max(64).optional(),
+      activeOnly: z.boolean().optional(),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select id, name, region, price, category, active, options, description, discount_percent, discount_ends_at, price_source_url, alt_source_url
+           from shop_items
+          where reserved_user_id is null
+            and ($1::text is null or region = $1)
+            and ($2::text is null or strpos(lower(name), lower($2)) > 0)
+            and ($3::boolean is null or active = $3)
+          order by name, region limit $4`,
+        [args.region ?? null, args.q ?? null, args.activeOnly === undefined ? null : args.activeOnly, args.limit ?? 50],
+      );
+      return {
+        items: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          name: safeText(r.name, 120),
+          region: safeText(r.region, 20),
+          price_pixels: finiteNumber(r.price),
+          category: safeText(r.category, 40),
+          active: r.active === true,
+          options: Array.isArray(r.options) ? (r.options as unknown[]).slice(0, 30).map((o) => safeText(o, 80)) : [],
+          description: safeText(r.description, 400),
+          discount_percent: r.discount_percent === null ? null : finiteNumber(r.discount_percent),
+          discount_ends_at: isoOrNull(r.discount_ends_at),
+          source_url: safeHttp(r.price_source_url),
+          alt_source_url: safeHttp(r.alt_source_url),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "stuck_orders",
+    title: "Stuck (claimed) orders",
+    description: "Orders claimed more than N days ago that are still not fulfilled, so a fulfiller can follow up. No buyer identity. " + UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      days: z.number().int().min(1).max(90).optional().describe("1-90, default 7"),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.status, o.claimed_at, o.claimed_by_slack, i.region as item_region, u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where o.status in ('claimed','ordered','credited')
+            and o.claimed_at < now() - ($1::int * interval '1 day')
+          order by o.claimed_at asc limit $2`,
+        [args.days ?? 7, args.limit ?? 50],
+      );
+      return {
+        orders: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          item: safeText(r.item_name, 120),
+          status: safeText(r.status, 16),
+          claimed_at: isoOrNull(r.claimed_at),
+          claimed_by: safeText(r.claimed_by_slack, 32),
+          shop_region: safeText(r.item_region, 20),
+          ship_to_country: countryOf(r.address_country),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "notification_stats",
+    title: "Notification delivery stats",
+    description: "Unread notification counts and recent delivery volume. Aggregate only. " + NO_PII,
+    requirement: "owner",
+    input: noInput,
+    run: async (_a, _args, q) => {
+      const rows = await q(`select count(*)::int as total, count(*) filter (where read = false)::int as unread, count(*) filter (where created_at >= now() - interval '24 hours')::int as last_24h from notifications`);
+      const r = rows[0] ?? {};
+      return { total: finiteNumber(r.total), unread: finiteNumber(r.unread), last_24h: finiteNumber(r.last_24h) };
+    },
+  }),
 ];
 
 // Helpers used by the tools above.
