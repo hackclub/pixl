@@ -82,6 +82,17 @@ role check on top.
 | `order_claim` | fulfiller, **writes** | Claim a pending order (preview, then confirm token) |
 | `order_unclaim` | fulfiller, **writes** | Release a claim (preview, then confirm token) |
 | `order_fulfill` | fulfiller, **writes** | Fulfill an order with HCB link, cost, tracking (preview, then confirm token) |
+| `ship_trends` | any staff | Ships per day over the last N days |
+| `review_turnaround` | reviewer | Median/avg hours from ship to verdict |
+| `level_distribution` | owner | Player counts per level |
+| `hackatime_by_type` | owner | Tracked hours by project type |
+| `bans_active` | owner | Currently active bans |
+| `violations_recent` | owner | Violation counts and recent entries |
+| `events_active` | any staff | Currently live events |
+| `events_upcoming` | any staff | Upcoming events |
+| `shop_catalog` | fulfiller | Shop items with region, price, category, discount |
+| `stuck_orders` | fulfiller | Claimed orders stale beyond N days |
+| `notification_stats` | owner | Unread counts and 24h delivery volume |
 
 Owners satisfy every role gate, so they get all of the above.
 
