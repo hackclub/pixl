@@ -85,12 +85,15 @@ describe("registerMcpTools", () => {
     registerMcpTools(server as never, owner, { onCall: () => {}, query: async () => [] });
     expect(registered.size).toBe(names(owner).length);
     const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
-    expect(writers).toEqual(["pixels_adjust"]);
+    expect(writers).toEqual(["pixels_adjust", "player_notify", "order_claim", "order_unclaim", "order_fulfill"]);
     for (const [n, c] of registered) {
       expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
       expect(c.annotations.destructiveHint).toBe(writers.includes(n));
     }
-    for (const a of [reviewer, helper, fulfiller, fraudOnly]) for (const w of writers) expect(names(a)).not.toContain(w);
+    const ownerOnlyWriters = ["pixels_adjust", "player_notify"];
+    for (const a of [reviewer, helper, fulfiller, fraudOnly]) for (const w of ownerOnlyWriters) expect(names(a)).not.toContain(w);
+    for (const a of [reviewer, helper, fraudOnly]) for (const w of ["order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
+    for (const w of ["order_claim", "order_unclaim", "order_fulfill"]) expect(names(fulfiller)).toContain(w);
   });
 
   test("a reviewer scoped to hardware cannot search software or later-stage projects", async () => {

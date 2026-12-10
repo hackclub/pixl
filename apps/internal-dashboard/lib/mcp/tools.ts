@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { config } from "@/app/_generated/config";
 import { decryptPII } from "../crypto";
 import { sql } from "../pgCompat";
 import { validSessionSecret } from "../session";
@@ -8,6 +9,8 @@ import { firstPassAccess, listShippedProjects } from "../db";
 import { PRECHECK_HIDE_MS } from "../precheck";
 import { canReadReviewEvidence } from "../reviewAccess";
 import { openableQueueIds } from "../reviewAssignment";
+import { isSafeUrl } from "../safeUrl";
+import { dmUser } from "../slack";
 import {
   describeRequirement,
   idsFromEnv,
@@ -16,6 +19,10 @@ import {
   type AdminAccess,
   type Requirement,
 } from "../roles";
+import { claimOrderWithFunding, refreshCommitmentAmount } from "../eligibility/commit";
+import { releaseOrderClaim, settleItemFulfillment } from "../fulfillmentShip";
+import { isGrantOrder } from "../fulfillmentGrant";
+import { grantOrderFaceCents } from "../grantValue";
 import {
   MCP_PROJECT_STATUSES,
   finiteNumber,
@@ -1061,7 +1068,607 @@ export const TOOLS: McpToolDef[] = [
       };
     },
   }),
+
+  // ---- fulfillers: stock, flags, costs, grants ----------------------------
+  defineTool({
+    name: "shop_stock",
+    title: "Shop item stock",
+    description:
+      "Low and out-of-stock options per shop item, region and choice: how many of each option were in the pool and how many remain. Items with no pool are omitted. Use it to spot shortages before an order is placed. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      q: z.string().trim().min(2).max(64).optional().describe("Substring of the item name"),
+      id: z.number().int().positive().optional().describe("Shop item id"),
+      lowThreshold: z.number().int().min(0).max(1000).optional().describe("Flag choices with this many or fewer left (default 3)"),
+      limit: z.number().int().min(1).max(50).optional().describe("1-50, default 20"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select id, name, region, active from shop_items
+          where reserved_user_id is null
+            and ($1::bigint is null or id = $1)
+            and ($2::text is null or strpos(lower(name), lower($2)) > 0)
+          order by name, region limit $3`,
+        [args.id ?? null, args.q ?? null, args.limit ?? 20],
+      );
+      const ids = rows.map((r) => finiteNumber(r.id));
+      const stockMap = new Map<number, { choice: string; total: number; remaining: number }[]>();
+      if (ids.length) {
+        const stockRows = await q(
+          `select item_id, choice, total, remaining from shop_option_stock where item_id = any($1::bigint[])`,
+          [ids],
+        );
+        for (const r of stockRows) {
+          const list = stockMap.get(finiteNumber(r.item_id)) ?? [];
+          list.push({ choice: safeText(r.choice, 80), total: finiteNumber(r.total), remaining: finiteNumber(r.remaining) });
+          stockMap.set(finiteNumber(r.item_id), list);
+        }
+      }
+      const threshold = args.lowThreshold ?? 3;
+      return {
+        items: rows.map((r) => {
+          const id = finiteNumber(r.id);
+          const pools = stockMap.get(id) ?? [];
+          return {
+            id,
+            name: safeText(r.name, 120),
+            region: safeText(r.region, 20),
+            active: r.active === true,
+            low_stock: pools
+              .filter((p) => p.remaining <= threshold)
+              .map((p) => ({ choice: p.choice, total: p.total, remaining: p.remaining })),
+            stock: pools,
+          };
+        }),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "flagged_orders",
+    title: "Over-budget flagged orders",
+    description:
+      "Shop orders a fulfiller parked because the item cannot be sourced for what the player's pixels are worth: id, item, option, quantity, price in pixels, the pixel-to-dollar ceiling (budget), destination country, shop region and the flag note. Use it to look for cheaper local sources. No buyer identity or street address. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.option, o.quantity, o.price, o.flagged_at, o.flagged_by, o.flag_note,
+                i.region as item_region, u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where o.flagged_at is not null
+          order by o.flagged_at desc limit $1`,
+        [args.limit ?? 50],
+      );
+      const pixelValue = config.economy.pixelValueUsd;
+      return {
+        orders: rows.map((r) => {
+          const price = finiteNumber(r.price);
+          return {
+            id: finiteNumber(r.id),
+            item: safeText(r.item_name, 120),
+            option: safeText(r.option, 120),
+            quantity: Math.max(0, finiteNumber(r.quantity)),
+            price_pixels: price,
+            budget_usd: (price * pixelValue).toFixed(2),
+            shop_region: safeText(r.item_region, 20),
+            ship_to_country: countryOf(r.address_country),
+            flagged_at: isoOrNull(r.flagged_at),
+            flagged_by: safeText(r.flagged_by, 80),
+            note: safeText(r.flag_note, 300),
+          };
+        }),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "order_cost_check",
+    title: "Order cost vs ceiling",
+    description:
+      "For one order: the pixel price, its dollar ceiling, the actual cost recorded (if any) and whether it is over budget. Use it to spot overspend and to compare against local suppliers. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.price, o.quantity, o.actual_cost_usd, o.status,
+                i.region as item_region, i.category, i.description, u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where o.id = $1 limit 1`,
+        [args.id],
+      );
+      const r = rows[0];
+      if (!r) throw new McpToolError("No order with that id.");
+      const price = finiteNumber(r.price);
+      const ceiling = price * config.economy.pixelValueUsd;
+      const actual = r.actual_cost_usd === null ? null : finiteNumber(r.actual_cost_usd);
+      const face = grantOrderFaceCents({
+        quantity: finiteNumber(r.quantity),
+        item_name: String(r.item_name ?? ""),
+        item_category: r.category as string | null,
+        item_description: r.description as string | null,
+      });
+      const budget = face === null ? ceiling : face / 100;
+      return {
+        order: {
+          id: finiteNumber(r.id),
+          item: safeText(r.item_name, 120),
+          status: safeText(r.status, 16),
+          price_pixels: price,
+          ceiling_usd: ceiling.toFixed(2),
+          grant_face_usd: face === null ? null : (face / 100).toFixed(2),
+          budget_usd: budget.toFixed(2),
+          actual_cost_usd: actual === null ? null : actual.toFixed(2),
+          over_budget: actual !== null && actual > budget + 1e-9,
+          headroom_usd: actual === null ? null : (budget - actual).toFixed(2),
+          shop_region: safeText(r.item_region, 20),
+          ship_to_country: countryOf(r.address_country),
+        },
+      };
+    },
+  }),
+
+  defineTool({
+    name: "grant_queue",
+    title: "Pending grant orders",
+    description:
+      "Grant-category orders still waiting to be sent (pending or claimed): id, item, quantity, round-dollar face value, destination country, shop region and supplier links. Use it to work the grant queue. No buyer identity or street address. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      status: z.enum(["pending", "claimed"]).optional().describe("Default both"),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.option, o.quantity, o.status, o.created_at, o.claimed_at, o.claimed_by_slack,
+                i.region as item_region, i.category, i.description, i.price_source_url, i.alt_source_url,
+                u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where ($1::text is null and o.status in ('pending', 'claimed')) or o.status = $1
+          order by o.created_at limit $2`,
+        [args.status ?? null, args.limit ?? 50],
+      );
+      const grants = rows.filter((r) => isGrantOrder({ item_category: r.category as string | null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null }));
+      return {
+        orders: grants.map((r) => {
+          const face = grantOrderFaceCents({
+            quantity: finiteNumber(r.quantity),
+            item_name: String(r.item_name ?? ""),
+            item_category: r.category as string | null,
+            item_description: r.description as string | null,
+          });
+          return {
+            id: finiteNumber(r.id),
+            item: safeText(r.item_name, 120),
+            option: safeText(r.option, 120),
+            quantity: Math.max(0, finiteNumber(r.quantity)),
+            status: safeText(r.status, 16),
+            face_value_usd: face === null ? null : (face / 100).toFixed(2),
+            shop_region: safeText(r.item_region, 20),
+            ship_to_country: countryOf(r.address_country),
+            created_at: isoOrNull(r.created_at),
+            claimed_at: isoOrNull(r.claimed_at),
+            source_url: safeHttp(r.price_source_url),
+            alt_source_url: safeHttp(r.alt_source_url),
+          };
+        }),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "supplier_link_check",
+    title: "Supplier link health",
+    description:
+      "Checks whether one or more supplier URLs still load (HTTP status, final URL, content length and content type). Use it on a shop item's source_url/alt_source_url to spot stale links before ordering. Does not parse prices. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      urls: z.array(z.string().trim().max(500)).min(1).max(10).describe("1-10 http(s) URLs to check"),
+    }),
+    run: async (_a, args) => {
+      const results = await Promise.all(
+        args.urls.map(async (raw) => {
+          const url = safeHttp(raw);
+          if (!url) return { url: raw, ok: false, error: "invalid_url" };
+          try {
+            const res = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8000) });
+            const len = Number(res.headers.get("content-length"));
+            return {
+              url,
+              final_url: res.url,
+              status: res.status,
+              ok: res.ok,
+              content_type: safeText(res.headers.get("content-type"), 80),
+              content_length: Number.isFinite(len) ? len : null,
+            };
+          } catch {
+            return { url, ok: false, error: "unreachable" };
+          }
+        }),
+      );
+      return { results };
+    },
+  }),
+
+  // ---- owners: review stats, referrals, reports, notifications -------------
+  defineTool({
+    name: "review_stats",
+    title: "Reviewer throughput",
+    description:
+      "For owners: reviewer throughput and weekly-minimum progress across the team. Returns, per reviewer, their display name, reviews in the last 7 and 30 days, and whether they hit the weekly minimum of 15. Aggregate counts only. " +
+      NO_PII,
+    requirement: "owner",
+    input: z.object({
+      hours: z.number().int().min(24).max(720).optional().describe("Look back 24-720 hours, default 168"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select reviewer, verdict, created_at from review_audits
+          where created_at >= now() - ($1::int * interval '1 hour')
+          order by created_at desc limit 5000`,
+        [args.hours ?? 168],
+      );
+      const byReviewer = new Map<string, { name: string; last7: number; last30: number }>();
+      const now = Date.now();
+      const sevenDaysAgo = now - 7 * 86400000;
+      for (const r of rows) {
+        const key = slackIdFromLabelSafe(String(r.reviewer ?? ""));
+        const entry = byReviewer.get(key) ?? { name: displayNameSafe(String(r.reviewer ?? "")), last7: 0, last30: 0 };
+        const at = new Date(String(r.created_at)).getTime();
+        if (at >= sevenDaysAgo) entry.last7 += 1;
+        entry.last30 += 1;
+        byReviewer.set(key, entry);
+      }
+      return {
+        weekly_minimum: 15,
+        reviewers: [...byReviewer.entries()].map(([slack, v]) => ({
+          slack_id: slack,
+          name: v.name,
+          reviews_7d: v.last7,
+          reviews_30d: v.last30,
+          meets_weekly_minimum: v.last7 >= 15,
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "referrals",
+    title: "Referral status and payouts",
+    description:
+      "Referral program state: each referral row with the referrer and referred player ids, created time, whether it paid out, the reward tier and pixels, and boosted-ship count. Aggregate counts of rewarded vs pending. No legal names. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      status: z.enum(["all", "rewarded", "pending"]).optional().describe("Default all"),
+      limit: z.number().int().min(1).max(200).optional().describe("1-200, default 100"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select r.id, r.referrer_id, r.referred_id, r.created_at, r.rewarded_at, r.reward_tier, r.reward_pixels, r.boosted_ships,
+                ru.display_name as referrer_name, rd.display_name as referred_name
+           from referrals r
+           left join users ru on ru.id = r.referrer_id
+           left join users rd on rd.id = r.referred_id
+          where ($1::text is null
+                 or ($1 = 'rewarded' and r.rewarded_at is not null)
+                 or ($1 = 'pending' and r.rewarded_at is null))
+          order by r.created_at desc limit $2`,
+        [args.status && args.status !== "all" ? args.status : null, args.limit ?? 100],
+      );
+      const rewarded = rows.filter((r) => r.rewarded_at).length;
+      return {
+        summary: { shown: rows.length, rewarded, pending: rows.length - rewarded },
+        referrals: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          referrer: { id: String(r.referrer_id), display_name: safeText(r.referrer_name, 80) },
+          referred: { id: String(r.referred_id), display_name: safeText(r.referred_name, 80) },
+          created_at: isoOrNull(r.created_at),
+          rewarded_at: isoOrNull(r.rewarded_at),
+          reward_tier: r.reward_tier ? safeText(r.reward_tier, 40) : null,
+          reward_pixels: r.reward_pixels === null ? null : finiteNumber(r.reward_pixels),
+          boosted_ships: finiteNumber(r.boosted_ships),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "reports_open",
+    title: "Open player reports",
+    description:
+      "Open player reports and their moderation state: reporter/target ids (in-game only), reason, scene, status, AI verdict/score/summary, created time. Also returns recent violation counts per target. No legal names, emails or chat snapshots beyond the stored summary. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      status: z.enum(["open", "closed", "all"]).optional().describe("Default open"),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const status = args.status ?? "open";
+      const rows = await q(
+        `select r.id, r.reporter_id, r.target_id, r.reason, r.scene, r.status, r.anonymous,
+                r.ai_verdict, r.ai_summary, r.ai_score, r.ai_at, r.created_at, r.handled_by, r.handled_at,
+                ru.display_name as reporter_name, tu.display_name as target_name
+           from reports r
+           left join users ru on ru.id = r.reporter_id
+           left join users tu on tu.id = r.target_id
+          where ($1::text = 'all' or r.status = $1)
+          order by r.created_at desc limit $2`,
+        [status, args.limit ?? 50],
+      );
+      const targets = [...new Set(rows.map((r) => String(r.target_id)))];
+      const violations = targets.length
+        ? await q(`select user_id, count(*)::int as n from violations where user_id = any($1::uuid[]) group by user_id`, [targets])
+        : [];
+      const vmap = new Map(violations.map((v) => [String(v.user_id), finiteNumber(v.n)]));
+      return {
+        reports: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          reporter: { id: String(r.reporter_id), display_name: safeText(r.reporter_name, 80), anonymous: r.anonymous === true },
+          target: { id: String(r.target_id), display_name: safeText(r.target_name, 80), violations: vmap.get(String(r.target_id)) ?? 0 },
+          reason: safeText(r.reason, 500),
+          scene: safeText(r.scene, 80),
+          status: safeText(r.status, 16),
+          ai: {
+            verdict: safeText(r.ai_verdict, 40),
+            summary: safeText(r.ai_summary, 600),
+            score: r.ai_score === null ? null : finiteNumber(r.ai_score),
+            at: isoOrNull(r.ai_at),
+          },
+          created_at: isoOrNull(r.created_at),
+          handled_by: safeText(r.handled_by, 80),
+          handled_at: isoOrNull(r.handled_at),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_notify",
+    title: "Notify a player in-game",
+    description:
+      "CHANGES DATA. Sends an in-game notification to one player (title + body), with a mandatory reason, like the dashboard's notification flow. Two steps: the first call returns a preview and a confirm_token; applying needs that token. Use it for a heads-up, never for moderation decisions. " +
+      NO_PII,
+    requirement: "owner",
+    write: true,
+    input: z.object({
+      userId: uuidSchema,
+      title: z.string().trim().min(1).max(120),
+      body: z.string().trim().min(1).max(2000),
+      reason: z.string().trim().min(5).max(200),
+      confirmToken: z.string().trim().max(120).optional(),
+    }),
+    auditTarget: (a) => `user:${a.userId}`,
+    run: async (access, args, q, ctx) => {
+      const binding = { slackId: access.session.slackId, userId: args.userId.toLowerCase(), mode: "notify", amount: 0, reason: args.reason };
+      if (!args.confirmToken) {
+        const who = await q(`select id, display_name from users where id = $1 limit 1`, [args.userId]);
+        if (!who[0]) throw new McpToolError("No player with that id.");
+        return {
+          applied: false,
+          preview: { player: safeText(who[0].display_name, 80), title: args.title, body: args.body, reason: args.reason },
+          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
+          next: "Show this to the person. To send it, repeat the call unchanged plus confirmToken.",
+        };
+      }
+      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
+        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
+      }
+      await q(`insert into notifications (user_id, title, body) values ($1::uuid, $2, $3)`, [args.userId, args.title, args.body]);
+      return { applied: true, sent: true };
+    },
+  }),
+
+  defineTool({
+    name: "order_claim",
+    title: "Claim a shop order",
+    description:
+      "CHANGES DATA. Claims a pending shop order for you (reserves its funding). Two steps: preview then confirm token. Refuses your own orders and orders no longer pending. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    write: true,
+    input: z.object({
+      id: z.number().int().positive(),
+      reason: z.string().trim().min(5).max(200),
+      confirmToken: z.string().trim().max(120).optional(),
+    }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (access, args, q, ctx) => {
+      const binding = { slackId: access.session.slackId, userId: `order:${args.id}`, mode: "claim", amount: args.id, reason: args.reason };
+      if (!args.confirmToken) {
+        const rows = await q(`select id, item_name, status from shop_orders where id = $1 limit 1`, [args.id]);
+        const r = rows[0];
+        if (!r) throw new McpToolError("No order with that id.");
+        if (r.status !== "pending") throw new McpToolError("That order is no longer waiting to be claimed.");
+        return {
+          applied: false,
+          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16) },
+          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
+          next: "To claim it, repeat the call unchanged plus confirmToken.",
+        };
+      }
+      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
+        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
+      }
+      const outcome = await claimOrderWithFunding(
+        { orderId: args.id, by: actorName(access), bySlack: access.session.slackId },
+        { reserveOnly: true },
+      );
+      if (outcome.kind === "refused") throw new McpToolError(outcome.message);
+      if (outcome.kind !== "claimed") throw new McpToolError("Claim-only RPC is not installed.");
+      return { applied: true, claimed: true, code: outcome.code };
+    },
+  }),
+
+  defineTool({
+    name: "order_unclaim",
+    title: "Release a shop order claim",
+    description:
+      "CHANGES DATA. Releases your claim on a claimed order so someone else can take it. Two steps: preview then confirm token. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    write: true,
+    input: z.object({
+      id: z.number().int().positive(),
+      reason: z.string().trim().min(5).max(200),
+      confirmToken: z.string().trim().max(120).optional(),
+    }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (access, args, q, ctx) => {
+      const binding = { slackId: access.session.slackId, userId: `order:${args.id}`, mode: "unclaim", amount: args.id, reason: args.reason };
+      if (!args.confirmToken) {
+        const rows = await q(`select id, item_name, status, claimed_by_slack from shop_orders where id = $1 limit 1`, [args.id]);
+        const r = rows[0];
+        if (!r) throw new McpToolError("No order with that id.");
+        if (r.status !== "claimed") throw new McpToolError("That order is not currently claimed.");
+        if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can unclaim.");
+        return {
+          applied: false,
+          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16) },
+          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
+          next: "To unclaim it, repeat the call unchanged plus confirmToken.",
+        };
+      }
+      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
+        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
+      }
+      const released = await releaseOrderClaim(args.id, access.session.slackId, access.isOwner);
+      if (!released) throw new McpToolError("Could not release that claim.");
+      return { applied: true, unclaimed: true };
+    },
+  }),
+
+  defineTool({
+    name: "order_fulfill",
+    title: "Fulfill a shop order",
+    description:
+      "CHANGES DATA. Marks a claimed order as fulfilled: records the HCB payment link, real cost in USD, optional tracking number and supplier link, credits the fulfiller's pixels and notifies the buyer. Grants take the grant flow instead (use order_detail to tell). Two steps: preview then confirm token. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    write: true,
+    input: z.object({
+      id: z.number().int().positive(),
+      hcbLink: z.string().trim().min(1).max(300),
+      actualCostUsd: z.number().min(0).max(100000),
+      tracking: z.string().trim().max(120).optional(),
+      sourceUrl: z.string().trim().max(500).optional(),
+      reason: z.string().trim().min(5).max(200),
+      confirmToken: z.string().trim().max(120).optional(),
+    }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (access, args, q, ctx) => {
+      if (!isSafeUrl(args.hcbLink)) throw new McpToolError("hcbLink must be a valid http(s) URL.");
+      if (args.sourceUrl && !isSafeUrl(args.sourceUrl)) throw new McpToolError("sourceUrl must be a valid http(s) URL.");
+      const binding = {
+        slackId: access.session.slackId,
+        userId: `order:${args.id}`,
+        mode: "fulfill",
+        amount: args.actualCostUsd,
+        reason: args.reason,
+      };
+      if (!args.confirmToken) {
+        const rows = await q(
+          `select o.id, o.item_name, o.status, o.claimed_by_slack, o.item_id, o.is_grant, o.item_flow from shop_orders where id = $1 limit 1`,
+          [args.id],
+        );
+        const r = rows[0];
+        if (!r) throw new McpToolError("No order with that id.");
+        const open = r.status === "claimed" || r.status === "ordered" || r.status === "credited";
+        if (!open) throw new McpToolError("That order is not in a claimable/fulfillable state.");
+        if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can fulfill.");
+        if (r.status === "claimed" && isGrantOrder({ item_category: null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null })) {
+          throw new McpToolError("This order is a grant. Use the grant flow on the dashboard.");
+        }
+        return {
+          applied: false,
+          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16), hcbLink: args.hcbLink, actualCostUsd: args.actualCostUsd, tracking: args.tracking ?? null },
+          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
+          next: "To fulfill it, repeat the call unchanged plus confirmToken.",
+        };
+      }
+      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
+        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
+      }
+      const rows = await q(
+        `select id, user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow from shop_orders where id = $1 limit 1`,
+        [args.id],
+      );
+      const r = rows[0];
+      if (!r) throw new McpToolError("No order with that id.");
+      const open = r.status === "claimed" || r.status === "ordered" || r.status === "credited";
+      if (!open) throw new McpToolError("That order is not in a fulfillable state.");
+      if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can fulfill.");
+      const grant = await (async () => {
+        if (r.item_id == null) return false;
+        const ir = await q(`select category from shop_items where id = $1 limit 1`, [r.item_id]);
+        return isGrantOrder({ item_category: ir[0]?.category as string | null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null });
+      })();
+      if (r.status === "claimed" && grant) throw new McpToolError("This order is a grant. Use the grant flow on the dashboard.");
+      const payoutPixels = grant ? 2 : 6;
+      const settled = await settleItemFulfillment(
+        args.id,
+        { tracking: args.tracking ?? "", hcbLink: args.hcbLink, actualCostUsd: args.actualCostUsd },
+        access.session.slackId,
+        actorName(access),
+        payoutPixels,
+        sql,
+        access.isOwner,
+      );
+      if (!settled) throw new McpToolError("Could not fulfill that order (claim lost or state changed).");
+      await refreshCommitmentAmount(args.id);
+      if (args.sourceUrl && r.item_id != null) {
+        await q(`update shop_items set price_source_url = $1 where id = $2`, [args.sourceUrl, r.item_id]);
+      }
+      await q(`insert into notifications (user_id, title, body) values ($1::uuid, $2, $3)`, [
+        r.user_id,
+        (args.tracking ?? "") ? "Order update! 📦" : "Order fulfilled! 📦",
+        (args.tracking ?? "")
+          ? `Delivery info for your "${r.item_name}" order: ${args.tracking}`
+          : `Your "${r.item_name}" order is fulfilled.`,
+      ]);
+      await q(`insert into mod_actions (user_id, action, detail, actor) values ($1::uuid, $2, $3, $4)`, [
+        r.user_id,
+        "order_fulfilled",
+        `order #${args.id} "${r.item_name}": delivery info ${args.tracking ?? "(none)"}`,
+        actorName(access),
+      ]);
+      return { applied: true, fulfilled: true, new_balance_delta: payoutPixels };
+    },
+  }),
 ];
+
+// Helpers used by the tools above.
+function slackIdFromLabelSafe(label: string): string {
+  const m = label.match(/\(([^()]+)\)\s*$/);
+  return m ? m[1] : label;
+}
+function displayNameSafe(label: string): string {
+  return label.replace(/\s*\([^()]*\)\s*$/, "").trim() || label;
+}
+function actorName(access: AdminAccess): string {
+  return `${access.session.name} (${access.session.slackId})`;
+}
 
 export function toolsFor(access: AdminAccess): McpToolDef[] {
   return TOOLS.filter((t) => satisfies(access, t.requirement));

@@ -70,7 +70,18 @@ role check on top.
 | `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then the confirm token) |
 | `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
 | `owner_team` | owner | Who holds which staff role |
-| `owner_mcp_tokens` | owner | Active tokens: owner, name, expiry, last use |
+| `shop_stock` | fulfiller | Low/out-of-stock options per item, region and choice |
+| `flagged_orders` | fulfiller | Over-budget flagged orders with cost ceiling |
+| `order_cost_check` | fulfiller | Actual cost vs dollar ceiling for one order |
+| `grant_queue` | fulfiller | Pending grant orders with face value |
+| `supplier_link_check` | fulfiller | Supplier URL health check |
+| `review_stats` | owner | Reviewer throughput and weekly-minimum progress |
+| `referrals` | owner | Referral status and payouts |
+| `reports_open` | owner | Open player reports and violations |
+| `player_notify` | owner, **writes** | Send an in-game notification (preview, then confirm token) |
+| `order_claim` | fulfiller, **writes** | Claim a pending order (preview, then confirm token) |
+| `order_unclaim` | fulfiller, **writes** | Release a claim (preview, then confirm token) |
+| `order_fulfill` | fulfiller, **writes** | Fulfill an order with HCB link, cost, tracking (preview, then confirm token) |
 
 Owners satisfy every role gate, so they get all of the above.
 
