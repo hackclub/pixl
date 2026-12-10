@@ -78,10 +78,6 @@ role check on top.
 | `review_stats` | owner | Reviewer throughput and weekly-minimum progress |
 | `referrals` | owner | Referral status and payouts |
 | `reports_open` | owner | Open player reports and violations |
-| `player_notify` | owner, **writes** | Send an in-game notification (preview, then confirm token) |
-| `order_claim` | fulfiller, **writes** | Claim a pending order (preview, then confirm token) |
-| `order_unclaim` | fulfiller, **writes** | Release a claim (preview, then confirm token) |
-| `order_fulfill` | fulfiller, **writes** | Fulfill an order with HCB link, cost, tracking (preview, then confirm token) |
 | `ship_trends` | any staff | Ships per day over the last N days |
 | `review_turnaround` | reviewer | Median/avg hours from ship to verdict |
 | `level_distribution` | owner | Player counts per level |

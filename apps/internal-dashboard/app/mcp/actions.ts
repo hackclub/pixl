@@ -19,7 +19,8 @@ export const createMcpToken = guardedAction(
       revalidatePath("/mcp");
       return { ok: true, token };
     } catch (e) {
-      return { ok: false, error: (e as Error).message };
+      console.error("[mcp] token create failed", e instanceof Error ? e.message : e);
+      return { ok: false, error: "Could not create the token. Try again; if it keeps failing, ask an owner to check the dashboard logs." };
     }
   },
 );

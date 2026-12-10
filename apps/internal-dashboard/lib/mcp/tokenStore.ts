@@ -34,20 +34,24 @@ export async function createToken(
 ): Promise<{ token: string; row: McpTokenRow }> {
   const label = cleanLabel(labelRaw);
   if (!label) throw new Error("Give the token a name so you can recognise it later.");
-  const [{ n }] = await sql`
-    select count(*)::int as n from mcp_tokens
-    where slack_id = ${slackId} and revoked_at is null and expires_at > now()`;
-  if (Number(n) >= MAX_ACTIVE_TOKENS) {
-    throw new Error(`You already have ${MAX_ACTIVE_TOKENS} active tokens. Revoke one first.`);
-  }
   const token = generateToken();
   const days = clampTtlDays(ttlDaysRaw);
-  const rows = await sql`
-    insert into mcp_tokens (slack_id, label, token_hash, prefix, expires_at)
-    values (${slackId}, ${label}, ${hashToken(token)}, ${tokenPrefix(token)},
-            now() + (${days} * interval '1 day'))
-    returning id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at`;
-  return { token, row: asRow(rows[0]!) };
+  const row = await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtext(${"mcp_tokens:" + slackId}))`;
+    const [{ n }] = await tx`
+      select count(*)::int as n from mcp_tokens
+      where slack_id = ${slackId} and revoked_at is null and expires_at > now()`;
+    if (Number(n) >= MAX_ACTIVE_TOKENS) {
+      throw new Error(`You already have ${MAX_ACTIVE_TOKENS} active tokens. Revoke one first.`);
+    }
+    const rows = await tx`
+      insert into mcp_tokens (slack_id, label, token_hash, prefix, expires_at)
+      values (${slackId}, ${label}, ${hashToken(token)}, ${tokenPrefix(token)},
+              now() + (${days} * interval '1 day'))
+      returning id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at`;
+    return asRow(rows[0]!);
+  });
+  return { token, row };
 }
 
 export async function listTokensFor(slackId: string): Promise<McpTokenRow[]> {

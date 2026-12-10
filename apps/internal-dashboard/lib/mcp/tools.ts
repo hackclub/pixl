@@ -88,6 +88,7 @@ export interface McpToolDef {
   input: z.ZodObject;
   /** Changes data. Clients prompt before running; never set casually. */
   write?: boolean;
+  openWorld?: boolean;
   run: (access: AdminAccess, args: never, q: McpQuery, ctx: McpToolContext) => Promise<unknown>;
   // Opaque ids only, never search text or Slack ids: it ends up in the audit log.
   auditTarget?: (args: never) => string | null;
@@ -100,6 +101,7 @@ function defineTool<S extends z.ZodObject>(def: {
   requirement: Requirement;
   input: S;
   write?: boolean;
+  openWorld?: boolean;
   run: (access: AdminAccess, args: z.infer<S>, q: McpQuery, ctx: McpToolContext) => Promise<unknown>;
   auditTarget?: (args: z.infer<S>) => string | null;
 }): McpToolDef {
@@ -1234,16 +1236,18 @@ export const TOOLS: McpToolDef[] = [
     run: async (_a, args, q) => {
       const rows = await q(
         `select o.id, o.item_name, o.option, o.quantity, o.status, o.created_at, o.claimed_at, o.claimed_by_slack,
+                o.is_grant, o.item_flow,
                 i.region as item_region, i.category, i.description, i.price_source_url, i.alt_source_url,
                 u.address_country
            from shop_orders o
            left join shop_items i on i.id = o.item_id
            left join users u on u.id = o.user_id
-          where ($1::text is null and o.status in ('pending', 'claimed')) or o.status = $1
+          where (($1::text is null and o.status in ('pending', 'claimed')) or o.status = $1)
+            and (o.is_grant = true or (coalesce(o.item_flow, false) = false and i.category = 'grants'))
           order by o.created_at limit $2`,
         [args.status ?? null, args.limit ?? 50],
       );
-      const grants = rows.filter((r) => isGrantOrder({ item_category: r.category as string | null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null }));
+      const grants = rows;
       return {
         orders: grants.map((r) => {
           const face = grantOrderFaceCents({
@@ -1278,6 +1282,7 @@ export const TOOLS: McpToolDef[] = [
       "Checks whether one or more supplier URLs still load (HTTP status, final URL, content length and content type). Use it on a shop item's source_url/alt_source_url to spot stale links before ordering. Does not parse prices. " +
       UNTRUSTED,
     requirement: "fulfiller",
+    openWorld: true,
     input: z.object({
       urls: z.array(z.string().trim().max(500)).min(1).max(10).describe("1-10 http(s) URLs to check"),
     }),
@@ -1287,11 +1292,29 @@ export const TOOLS: McpToolDef[] = [
           const url = safeHttp(raw);
           if (!url) return { url: raw, ok: false, error: "invalid_url" };
           try {
-            const res = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8000) });
+            const parsed = new URL(url);
+            if (!isPublicHost(parsed.hostname)) return { url, ok: false, error: "blocked_host" };
+            let current = url;
+            let res: Response | null = null;
+            for (let hop = 0; hop < 5; hop++) {
+              const r = await fetch(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) });
+              if (r.status >= 300 && r.status < 400) {
+                const loc = r.headers.get("location");
+                if (!loc) { res = r; break; }
+                const next = new URL(loc, current);
+                if (next.protocol !== "http:" && next.protocol !== "https:") return { url, ok: false, error: "bad_redirect" };
+                if (!isPublicHost(next.hostname)) return { url, ok: false, error: "blocked_host" };
+                current = next.toString();
+                continue;
+              }
+              res = r;
+              break;
+            }
+            if (!res) return { url, ok: false, error: "too_many_redirects" };
             const len = Number(res.headers.get("content-length"));
             return {
               url,
-              final_url: res.url,
+              final_url: res.url || current,
               status: res.status,
               ok: res.ok,
               content_type: safeText(res.headers.get("content-type"), 80),
@@ -1318,21 +1341,23 @@ export const TOOLS: McpToolDef[] = [
       hours: z.number().int().min(24).max(720).optional().describe("Look back 24-720 hours, default 168"),
     }),
     run: async (_a, args, q) => {
+      const lookback = Math.max(args.hours ?? 168, 720);
       const rows = await q(
         `select reviewer, verdict, created_at from review_audits
           where created_at >= now() - ($1::int * interval '1 hour')
           order by created_at desc limit 5000`,
-        [args.hours ?? 168],
+        [lookback],
       );
       const byReviewer = new Map<string, { name: string; last7: number; last30: number }>();
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 86400000;
+      const thirtyDaysAgo = now - 30 * 86400000;
       for (const r of rows) {
         const key = slackIdFromLabelSafe(String(r.reviewer ?? ""));
         const entry = byReviewer.get(key) ?? { name: displayNameSafe(String(r.reviewer ?? "")), last7: 0, last30: 0 };
         const at = new Date(String(r.created_at)).getTime();
         if (at >= sevenDaysAgo) entry.last7 += 1;
-        entry.last30 += 1;
+        if (at >= thirtyDaysAgo) entry.last30 += 1;
         byReviewer.set(key, entry);
       }
       return {
@@ -1444,218 +1469,9 @@ export const TOOLS: McpToolDef[] = [
     },
   }),
 
-  defineTool({
-    name: "player_notify",
-    title: "Notify a player in-game",
-    description:
-      "CHANGES DATA. Sends an in-game notification to one player (title + body), with a mandatory reason, like the dashboard's notification flow. Two steps: the first call returns a preview and a confirm_token; applying needs that token. Use it for a heads-up, never for moderation decisions. " +
-      NO_PII,
-    requirement: "owner",
-    write: true,
-    input: z.object({
-      userId: uuidSchema,
-      title: z.string().trim().min(1).max(120),
-      body: z.string().trim().min(1).max(2000),
-      reason: z.string().trim().min(5).max(200),
-      confirmToken: z.string().trim().max(120).optional(),
-    }),
-    auditTarget: (a) => `user:${a.userId}`,
-    run: async (access, args, q, ctx) => {
-      const binding = { slackId: access.session.slackId, userId: args.userId.toLowerCase(), mode: "notify", amount: 0, reason: args.reason };
-      if (!args.confirmToken) {
-        const who = await q(`select id, display_name from users where id = $1 limit 1`, [args.userId]);
-        if (!who[0]) throw new McpToolError("No player with that id.");
-        return {
-          applied: false,
-          preview: { player: safeText(who[0].display_name, 80), title: args.title, body: args.body, reason: args.reason },
-          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
-          next: "Show this to the person. To send it, repeat the call unchanged plus confirmToken.",
-        };
-      }
-      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
-        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
-      }
-      await q(`insert into notifications (user_id, title, body) values ($1::uuid, $2, $3)`, [args.userId, args.title, args.body]);
-      return { applied: true, sent: true };
-    },
-  }),
 
-  defineTool({
-    name: "order_claim",
-    title: "Claim a shop order",
-    description:
-      "CHANGES DATA. Claims a pending shop order for you (reserves its funding). Two steps: preview then confirm token. Refuses your own orders and orders no longer pending. " +
-      UNTRUSTED,
-    requirement: "fulfiller",
-    write: true,
-    input: z.object({
-      id: z.number().int().positive(),
-      reason: z.string().trim().min(5).max(200),
-      confirmToken: z.string().trim().max(120).optional(),
-    }),
-    auditTarget: (a) => `order:${a.id}`,
-    run: async (access, args, q, ctx) => {
-      const binding = { slackId: access.session.slackId, userId: `order:${args.id}`, mode: "claim", amount: args.id, reason: args.reason };
-      if (!args.confirmToken) {
-        const rows = await q(`select id, item_name, status from shop_orders where id = $1 limit 1`, [args.id]);
-        const r = rows[0];
-        if (!r) throw new McpToolError("No order with that id.");
-        if (r.status !== "pending") throw new McpToolError("That order is no longer waiting to be claimed.");
-        return {
-          applied: false,
-          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16) },
-          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
-          next: "To claim it, repeat the call unchanged plus confirmToken.",
-        };
-      }
-      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
-        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
-      }
-      const outcome = await claimOrderWithFunding(
-        { orderId: args.id, by: actorName(access), bySlack: access.session.slackId },
-        { reserveOnly: true },
-      );
-      if (outcome.kind === "refused") throw new McpToolError(outcome.message);
-      if (outcome.kind !== "claimed") throw new McpToolError("Claim-only RPC is not installed.");
-      return { applied: true, claimed: true, code: outcome.code };
-    },
-  }),
 
-  defineTool({
-    name: "order_unclaim",
-    title: "Release a shop order claim",
-    description:
-      "CHANGES DATA. Releases your claim on a claimed order so someone else can take it. Two steps: preview then confirm token. " +
-      UNTRUSTED,
-    requirement: "fulfiller",
-    write: true,
-    input: z.object({
-      id: z.number().int().positive(),
-      reason: z.string().trim().min(5).max(200),
-      confirmToken: z.string().trim().max(120).optional(),
-    }),
-    auditTarget: (a) => `order:${a.id}`,
-    run: async (access, args, q, ctx) => {
-      const binding = { slackId: access.session.slackId, userId: `order:${args.id}`, mode: "unclaim", amount: args.id, reason: args.reason };
-      if (!args.confirmToken) {
-        const rows = await q(`select id, item_name, status, claimed_by_slack from shop_orders where id = $1 limit 1`, [args.id]);
-        const r = rows[0];
-        if (!r) throw new McpToolError("No order with that id.");
-        if (r.status !== "claimed") throw new McpToolError("That order is not currently claimed.");
-        if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can unclaim.");
-        return {
-          applied: false,
-          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16) },
-          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
-          next: "To unclaim it, repeat the call unchanged plus confirmToken.",
-        };
-      }
-      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
-        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
-      }
-      const released = await releaseOrderClaim(args.id, access.session.slackId, access.isOwner);
-      if (!released) throw new McpToolError("Could not release that claim.");
-      return { applied: true, unclaimed: true };
-    },
-  }),
 
-  defineTool({
-    name: "order_fulfill",
-    title: "Fulfill a shop order",
-    description:
-      "CHANGES DATA. Marks a claimed order as fulfilled: records the HCB payment link, real cost in USD, optional tracking number and supplier link, credits the fulfiller's pixels and notifies the buyer. Grants take the grant flow instead (use order_detail to tell). Two steps: preview then confirm token. " +
-      UNTRUSTED,
-    requirement: "fulfiller",
-    write: true,
-    input: z.object({
-      id: z.number().int().positive(),
-      hcbLink: z.string().trim().min(1).max(300),
-      actualCostUsd: z.number().min(0).max(100000),
-      tracking: z.string().trim().max(120).optional(),
-      sourceUrl: z.string().trim().max(500).optional(),
-      reason: z.string().trim().min(5).max(200),
-      confirmToken: z.string().trim().max(120).optional(),
-    }),
-    auditTarget: (a) => `order:${a.id}`,
-    run: async (access, args, q, ctx) => {
-      if (!isSafeUrl(args.hcbLink)) throw new McpToolError("hcbLink must be a valid http(s) URL.");
-      if (args.sourceUrl && !isSafeUrl(args.sourceUrl)) throw new McpToolError("sourceUrl must be a valid http(s) URL.");
-      const binding = {
-        slackId: access.session.slackId,
-        userId: `order:${args.id}`,
-        mode: "fulfill",
-        amount: args.actualCostUsd,
-        reason: args.reason,
-      };
-      if (!args.confirmToken) {
-        const rows = await q(
-          `select o.id, o.item_name, o.status, o.claimed_by_slack, o.item_id, o.is_grant, o.item_flow from shop_orders where id = $1 limit 1`,
-          [args.id],
-        );
-        const r = rows[0];
-        if (!r) throw new McpToolError("No order with that id.");
-        const open = r.status === "claimed" || r.status === "ordered" || r.status === "credited";
-        if (!open) throw new McpToolError("That order is not in a claimable/fulfillable state.");
-        if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can fulfill.");
-        if (r.status === "claimed" && isGrantOrder({ item_category: null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null })) {
-          throw new McpToolError("This order is a grant. Use the grant flow on the dashboard.");
-        }
-        return {
-          applied: false,
-          preview: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16), hcbLink: args.hcbLink, actualCostUsd: args.actualCostUsd, tracking: args.tracking ?? null },
-          confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
-          next: "To fulfill it, repeat the call unchanged plus confirmToken.",
-        };
-      }
-      if (!verifyConfirm(ctx.secret(), args.confirmToken, binding, ctx.now())) {
-        throw new McpToolError("The confirm token is invalid, expired, or for a different change. Run the preview again.");
-      }
-      const rows = await q(
-        `select id, user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow from shop_orders where id = $1 limit 1`,
-        [args.id],
-      );
-      const r = rows[0];
-      if (!r) throw new McpToolError("No order with that id.");
-      const open = r.status === "claimed" || r.status === "ordered" || r.status === "credited";
-      if (!open) throw new McpToolError("That order is not in a fulfillable state.");
-      if (!access.isOwner && String(r.claimed_by_slack) !== access.session.slackId) throw new McpToolError("Only the fulfiller who claimed it (or an owner) can fulfill.");
-      const grant = await (async () => {
-        if (r.item_id == null) return false;
-        const ir = await q(`select category from shop_items where id = $1 limit 1`, [r.item_id]);
-        return isGrantOrder({ item_category: ir[0]?.category as string | null, is_grant: r.is_grant as boolean | null, item_flow: r.item_flow as boolean | null });
-      })();
-      if (r.status === "claimed" && grant) throw new McpToolError("This order is a grant. Use the grant flow on the dashboard.");
-      const payoutPixels = grant ? 2 : 6;
-      const settled = await settleItemFulfillment(
-        args.id,
-        { tracking: args.tracking ?? "", hcbLink: args.hcbLink, actualCostUsd: args.actualCostUsd },
-        access.session.slackId,
-        actorName(access),
-        payoutPixels,
-        sql,
-        access.isOwner,
-      );
-      if (!settled) throw new McpToolError("Could not fulfill that order (claim lost or state changed).");
-      await refreshCommitmentAmount(args.id);
-      if (args.sourceUrl && r.item_id != null) {
-        await q(`update shop_items set price_source_url = $1 where id = $2`, [args.sourceUrl, r.item_id]);
-      }
-      await q(`insert into notifications (user_id, title, body) values ($1::uuid, $2, $3)`, [
-        r.user_id,
-        (args.tracking ?? "") ? "Order update! 📦" : "Order fulfilled! 📦",
-        (args.tracking ?? "")
-          ? `Delivery info for your "${r.item_name}" order: ${args.tracking}`
-          : `Your "${r.item_name}" order is fulfilled.`,
-      ]);
-      await q(`insert into mod_actions (user_id, action, detail, actor) values ($1::uuid, $2, $3, $4)`, [
-        r.user_id,
-        "order_fulfilled",
-        `order #${args.id} "${r.item_name}": delivery info ${args.tracking ?? "(none)"}`,
-        actorName(access),
-      ]);
-      return { applied: true, fulfilled: true, new_balance_delta: payoutPixels };
-    },
-  }),
 
   // ---- analytics ---------------------------------------------------------
   defineTool({
@@ -1685,13 +1501,17 @@ export const TOOLS: McpToolDef[] = [
     input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 30") }),
     run: async (_a, args, q) => {
       const rows = await q(
-        `select percentile_cont(0.5) within group (order by extract(epoch from (ra.created_at - p.shipped_at))/3600) as median_hours,
-                avg(extract(epoch from (ra.created_at - p.shipped_at))/3600) as avg_hours,
+        `select percentile_cont(0.5) within group (order by t.hours) as median_hours,
+                avg(t.hours) as avg_hours,
                 count(*)::int as n
-           from projects p
-           join review_audits ra on ra.project_id = p.id
-          where p.shipped_at >= now() - ($1::int * interval '1 day')
-            and ra.verdict in ('approved','needs_changes','first_pass_approved')`,
+           from (
+             select p.id, extract(epoch from (min(ra.created_at) - p.shipped_at))/3600 as hours
+               from projects p
+               join review_audits ra on ra.project_id = p.id
+              where p.shipped_at >= now() - ($1::int * interval '1 day')
+                and ra.verdict in ('approved','needs_changes','first_pass_approved')
+              group by p.id, p.shipped_at
+           ) t`,
         [args.days ?? 30],
       );
       const r = rows[0] ?? {};
@@ -2258,6 +2078,24 @@ export const TOOLS: McpToolDef[] = [
 ];
 
 // Helpers used by the tools above.
+function isPublicHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h === "localhost" || h === "0.0.0.0") return false;
+  if (h === "169.254.169.254" || h.endsWith(".internal")) return false;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 10) return false;
+    if (a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 0) return false;
+  }
+  if (h === "::1" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80")) return false;
+  return true;
+}
+
 function slackIdFromLabelSafe(label: string): string {
   const m = label.match(/\(([^()]+)\)\s*$/);
   return m ? m[1] : label;
@@ -2312,7 +2150,7 @@ export function registerMcpTools(server: McpServer, access: AdminAccess, deps: R
         inputSchema: tool.input,
         annotations: tool.write
           ? { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
-          : { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+          : { readOnlyHint: true, destructiveHint: false, openWorldHint: tool.openWorld === true },
       },
       async (args: unknown) => {
         const target = tool.auditTarget ? tool.auditTarget(args as never) : null;
