@@ -52,6 +52,9 @@ function v4Blocked(a: number, b: number, c: number): boolean {
   if (a === 192 && b === 168) return true;
   if (a === 192 && b === 0 && c === 0) return true; // IETF protocol assignments
   if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
   if (a >= 224) return true; // multicast, reserved, broadcast
   return false;
 }
@@ -94,14 +97,13 @@ export function isBlockedIp(raw: string): boolean {
     if (g.every((x) => x === 0)) return true; // ::
     if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
     if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return embedded(g[6], g[7]); // ::ffff:a.b.c.d
-    if (g.slice(0, 6).every((x) => x === 0)) return true; // deprecated IPv4-compatible ::a.b.c.d
-    if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return embedded(g[6], g[7]); // NAT64
-    if (g[0] === 0x2002) return embedded(g[1], g[2]); // 6to4
-    if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-    if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
-    if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
-    if ((g[0] & 0xff00) === 0xff00) return true; // multicast
-    if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentation
+    if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return embedded(g[6], g[7]); // NAT64 64:ff9b::/96
+    // Everything else must be global unicast (2000::/3). This default-denies ::/8 (incl. IPv4-compatible),
+    // 64:ff9b:1::/48, fe80::/10, fc00::/7, fec0::/10, ff00::/8 and all unassigned space.
+    if ((g[0] & 0xe000) !== 0x2000) return true;
+    if (g[0] === 0x2002) return embedded(g[1], g[2]); // 6to4 2002::/16
+    if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo 2001::/32 (obfuscated embedded IPv4)
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentation 2001:db8::/32
     return false;
   }
   return true;
