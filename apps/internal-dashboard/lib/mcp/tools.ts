@@ -1882,6 +1882,150 @@ export const TOOLS: McpToolDef[] = [
       return { total: finiteNumber(r.total), unread: finiteNumber(r.unread), last_24h: finiteNumber(r.last_24h) };
     },
   }),
+
+  // ---- more analytics / community / shop ---------------------------------
+  defineTool({
+    name: "community_goal_progress",
+    title: "Community goal progress",
+    description: "Active community_goal events with how many ships have landed in their window vs. the target, and the bonus percent. " + UNTRUSTED,
+    requirement: "staff",
+    input: noInput,
+    run: async (_a, _args, q) => {
+      const rows = await q(`select id, name, config, starts_at, ends_at from events where type = 'community_goal' and starts_at <= now() and ends_at >= now() and stopped_at is null`);
+      const out = [];
+      for (const r of rows) {
+        const cfg = (r.config as { target?: number; bonusPct?: number } | null) ?? {};
+        const shipped = await q(`select count(*)::int as n from projects where shipped_at >= $1 and shipped_at <= $2 and archived_at is null and rejected_at is null and banned_at is null`, [r.starts_at, r.ends_at]);
+        const target = finiteNumber(cfg.target, 0);
+        const done = finiteNumber(shipped[0]?.n);
+        out.push({ id: finiteNumber(r.id), name: safeText(r.name, 120), starts_at: isoOrNull(r.starts_at), ends_at: isoOrNull(r.ends_at), target, shipped: done, progress_pct: target > 0 ? Math.min(100, Math.round((done / target) * 100)) : null, bonus_pct: cfg.bonusPct === undefined ? null : finiteNumber(cfg.bonusPct) });
+      }
+      return { goals: out };
+    },
+  }),
+
+  defineTool({
+    name: "bounty_claims",
+    title: "Bounty claims",
+    description: "Bounty payouts awarded by final reviewers: event, project, player, pixels, who awarded. " + NO_PII + " " + UNTRUSTED,
+    requirement: "reviewer",
+    input: z.object({
+      eventId: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select bc.id, bc.event_id, bc.project_id, bc.user_id, bc.pixels, bc.awarded_by, bc.created_at,
+                e.name as event_name, p.name as project_name, u.display_name
+           from bounty_claims bc
+           left join events e on e.id = bc.event_id
+           left join projects p on p.id = bc.project_id
+           left join users u on u.id = bc.user_id
+          where ($1::bigint is null or bc.event_id = $1)
+          order by bc.created_at desc limit $2`,
+        [args.eventId ?? null, args.limit ?? 50],
+      );
+      return {
+        claims: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          event: { id: finiteNumber(r.event_id), name: safeText(r.event_name, 120) },
+          project: { id: finiteNumber(r.project_id), name: safeText(r.project_name, 200) },
+          player: { id: String(r.user_id), display_name: safeText(r.display_name, 80) },
+          pixels: finiteNumber(r.pixels),
+          awarded_by: safeText(r.awarded_by, 80),
+          at: isoOrNull(r.created_at),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "shop_personal_items",
+    title: "Personal (reserved) shop items",
+    description: "Shop items created for one specific player: item, region, price, owner player id. Owner-only visibility of who it is for. " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select si.id, si.name, si.region, si.price, si.category, si.active, si.reserved_user_id, u.display_name
+           from shop_items si
+           left join users u on u.id = si.reserved_user_id
+          where si.reserved_user_id is not null
+          order by si.id desc limit $1`,
+        [args.limit ?? 50],
+      );
+      return {
+        items: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          name: safeText(r.name, 120),
+          region: safeText(r.region, 20),
+          price_pixels: finiteNumber(r.price),
+          category: safeText(r.category, 40),
+          active: r.active === true,
+          reserved_for: { id: String(r.reserved_user_id), display_name: safeText(r.display_name, 80) },
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_timeline",
+    title: "Player timeline",
+    description: "Everything that happened to one player in order: joined, projects shipped, reviews received, pixel credits/debits, moderation actions, bans, orders. " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const urows = await q(`select id, display_name, created_at, pixels from users where id = $1 limit 1`, [args.id]);
+      const u = urows[0];
+      if (!u) throw new McpToolError("No player with that id.");
+      const [projects, pixels, actions, orders] = await Promise.all([
+        q(`select id, name, status, shipped_at, created_at from projects where user_id = $1 order by created_at limit 100`, [args.id]),
+        q(`select created_at, amount, reason, created_by, project_id from pixel_transactions where user_id = $1 order by created_at limit 100`, [args.id]),
+        q(`select created_at, action, detail, actor from mod_actions where user_id = $1 order by created_at limit 100`, [args.id]),
+        q(`select id, item_name, status, created_at from shop_orders where user_id = $1 order by created_at limit 50`, [args.id]),
+      ]);
+      const events = [
+        { at: isoOrNull(u.created_at), type: "joined", detail: { display_name: safeText(u.display_name, 80) } },
+        ...projects.map((p) => ({ at: isoOrNull(p.shipped_at ?? p.created_at), type: "project", detail: { id: finiteNumber(p.id), name: safeText(p.name, 200), status: safeText(p.status, 32) } })),
+        ...pixels.map((r) => ({ at: isoOrNull(r.created_at), type: "pixels", detail: { amount: finiteNumber(r.amount), reason: safeText(r.reason, 120), by: safeText(r.created_by, 120), project_id: r.project_id === null ? null : finiteNumber(r.project_id) } })),
+        ...actions.map((r) => ({ at: isoOrNull(r.created_at), type: "moderation", detail: { action: safeText(r.action, 60), detail: safeText(r.detail, 300), actor: safeText(r.actor, 80) } })),
+        ...orders.map((r) => ({ at: isoOrNull(r.created_at), type: "order", detail: { id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16) } })),
+      ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      return { player: { id: String(u.id), display_name: safeText(u.display_name, 80), pixels: finiteNumber(u.pixels) }, events };
+    },
+  }),
+
+  defineTool({
+    name: "reviewer_leaderboard",
+    title: "Reviewer leaderboard",
+    description: "Review counts and verified hours approved per reviewer over the last N days, ranked. Aggregate only. " + NO_PII,
+    requirement: "owner",
+    input: z.object({
+      days: z.number().int().min(1).max(365).optional().describe("1-365, default 30"),
+      limit: z.number().int().min(1).max(50).optional().describe("1-50, default 20"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select reviewer,
+                count(*)::int as reviews,
+                coalesce(sum(approved_hours),0) as approved_hours
+           from review_audits
+          where created_at >= now() - ($1::int * interval '1 day')
+            and verdict in ('approved','first_pass_approved')
+          group by reviewer
+          order by reviews desc, approved_hours desc
+          limit $2`,
+        [args.days ?? 30, args.limit ?? 20],
+      );
+      return {
+        days: args.days ?? 30,
+        reviewers: rows.map((r) => ({ name: safeText(r.reviewer, 80), reviews: finiteNumber(r.reviews), approved_hours: finiteNumber(r.approved_hours) })),
+      };
+    },
+  }),
 ];
 
 // Helpers used by the tools above.
