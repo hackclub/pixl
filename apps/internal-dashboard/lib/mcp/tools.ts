@@ -2026,6 +2026,235 @@ export const TOOLS: McpToolDef[] = [
       };
     },
   }),
+
+  // ---- more: shop, tickets, moderation, referrals, retention --------------
+  defineTool({
+    name: "shop_discounts",
+    title: "Active shop discounts",
+    description: "Shop items currently on discount: name, region, base price, discount percent, end time, source link. " + UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      region: z.string().trim().max(20).optional(),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select id, name, region, price, discount_percent, discount_ends_at, price_source_url, alt_source_url
+           from shop_items
+          where reserved_user_id is null
+            and discount_percent is not null and discount_percent > 0
+            and (discount_ends_at is null or discount_ends_at > now())
+            and ($1::text is null or region = $1)
+          order by discount_ends_at asc nulls last limit $2`,
+        [args.region ?? null, args.limit ?? 50],
+      );
+      return {
+        items: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          name: safeText(r.name, 120),
+          region: safeText(r.region, 20),
+          price_pixels: finiteNumber(r.price),
+          discount_percent: finiteNumber(r.discount_percent),
+          discounted_price_pixels: Math.round(finiteNumber(r.price) * (1 - finiteNumber(r.discount_percent) / 100)),
+          ends_at: isoOrNull(r.discount_ends_at),
+          source_url: safeHttp(r.price_source_url),
+          alt_source_url: safeHttp(r.alt_source_url),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "order_unfulfillments",
+    title: "Order unfulfillment history",
+    description: "Previous, undone fulfillment attempts for one order: who, when, HCB link, cost, tracking, payout, reason. " + UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select id, fulfillment_kind, fulfilled_at, fulfilled_by, fulfilled_by_slack, hcb_link, tracking,
+                actual_cost_usd, pixels_paid, unfulfilled_at, unfulfilled_by, unfulfilled_by_slack, reason
+           from shop_order_unfulfillments
+          where order_id = $1
+          order by unfulfilled_at asc, id asc`,
+        [args.id],
+      );
+      return {
+        attempts: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          kind: safeText(r.fulfillment_kind, 16),
+          fulfilled_at: isoOrNull(r.fulfilled_at),
+          fulfilled_by: safeText(r.fulfilled_by, 80),
+          hcb_link: safeText(r.hcb_link, 300),
+          tracking: safeText(r.tracking, 120),
+          actual_cost_usd: r.actual_cost_usd === null ? null : finiteNumber(r.actual_cost_usd),
+          pixels_paid: finiteNumber(r.pixels_paid),
+          unfulfilled_at: isoOrNull(r.unfulfilled_at),
+          unfulfilled_by: safeText(r.unfulfilled_by, 80),
+          reason: safeText(r.reason, 300),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_orders_summary",
+    title: "Player order summary",
+    description: "Order counts by status for one player, plus their most recent orders. " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(`select status, count(*)::int as n from shop_orders where user_id = $1 group by status order by status`, [args.id]);
+      const recent = await q(`select id, item_name, status, created_at from shop_orders where user_id = $1 order by created_at desc limit 20`, [args.id]);
+      return {
+        by_status: Object.fromEntries(rows.map((r) => [safeText(r.status, 16), finiteNumber(r.n)])),
+        recent: recent.map((r) => ({ id: finiteNumber(r.id), item: safeText(r.item_name, 120), status: safeText(r.status, 16), at: isoOrNull(r.created_at) })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "moderation_search",
+    title: "Moderation log search",
+    description: "mod_actions rows filtered by action prefix, staff actor or look-back window. " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      actionPrefix: z.string().trim().max(64).regex(/^[a-z0-9_.:-]+$/i).optional(),
+      actor: z.string().trim().max(80).optional(),
+      hours: z.number().int().min(1).max(720).optional().describe("1-720, default 168"),
+      limit: z.number().int().min(1).max(200).optional().describe("1-200, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select ma.created_at, ma.user_id, ma.action, ma.detail, ma.actor, u.display_name
+           from mod_actions ma left join users u on u.id = ma.user_id
+          where ma.created_at >= now() - ($1::int * interval '1 hour')
+            and ($2::text is null or ma.action like ($2 || '%'))
+            and ($3::text is null or ma.actor = $3)
+          order by ma.created_at desc limit $4`,
+        [args.hours ?? 168, args.actionPrefix ?? null, args.actor ?? null, args.limit ?? 50],
+      );
+      return {
+        actions: rows.map((r) => ({
+          at: isoOrNull(r.created_at),
+          player_id: String(r.user_id),
+          display_name: safeText(r.display_name, 80),
+          action: safeText(r.action, 60),
+          detail: safeText(r.detail, 300),
+          actor: safeText(r.actor, 80),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "ticket_search",
+    title: "Search support tickets",
+    description: "Support tickets whose title or description contains a substring. " + UNTRUSTED,
+    requirement: "helper",
+    input: z.object({
+      q: z.string().trim().min(2).max(64),
+      status: z.enum(["open", "closed"]).optional(),
+      limit: z.number().int().min(1).max(50).optional().describe("1-50, default 20"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select msg_ts, ticket_number, title, description, status
+           from tickets
+          where ($1::text is null or status = $1)
+            and (title ilike $2 or description ilike $2)
+          order by msg_ts desc limit $3`,
+        [args.status ?? null, `%${args.q}%`, args.limit ?? 20],
+      );
+      return {
+        tickets: rows.map((r) => ({
+          number: r.ticket_number === null ? null : finiteNumber(r.ticket_number),
+          title: safeText(r.title, 160),
+          status: safeText(r.status, 16),
+          opened_at: isoOrNull(new Date(parseFloat(String(r.msg_ts)) * 1000)),
+          text: safeText(r.description, 600),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "ticket_stats",
+    title: "Support ticket stats",
+    description: "Open/closed ticket counts, oldest open age and 7-day throughput. " + NO_PII,
+    requirement: "helper",
+    input: noInput,
+    run: async (_a, _args, q) => {
+      const rows = await q(`select status, count(*)::int as n, min(msg_ts) filter (where status = 'open') as oldest_open_ts from tickets group by status`);
+      const open = rows.find((r) => r.status === "open");
+      const closed = rows.find((r) => r.status === "closed");
+      return {
+        open: finiteNumber(open?.n),
+        closed: finiteNumber(closed?.n),
+        oldest_open_at: open?.oldest_open_ts ? isoOrNull(new Date(parseFloat(String(open.oldest_open_ts)) * 1000)) : null,
+      };
+    },
+  }),
+
+  defineTool({
+    name: "referral_leaderboard",
+    title: "Top referrers",
+    description: "Referrers ranked by rewarded referral count and total pixels earned. " + NO_PII + " " + UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      limit: z.number().int().min(1).max(50).optional().describe("1-50, default 20"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select r.referrer_id, u.display_name,
+                count(*) filter (where r.rewarded_at is not null)::int as rewarded,
+                count(*)::int as total,
+                coalesce(sum(r.reward_pixels) filter (where r.rewarded_at is not null),0)::int as pixels
+           from referrals r left join users u on u.id = r.referrer_id
+          group by r.referrer_id, u.display_name
+          order by rewarded desc, total desc
+          limit $1`,
+        [args.limit ?? 20],
+      );
+      return {
+        referrers: rows.map((r) => ({
+          player_id: String(r.referrer_id),
+          display_name: safeText(r.display_name, 80),
+          rewarded: finiteNumber(r.rewarded),
+          total: finiteNumber(r.total),
+          pixels_earned: finiteNumber(r.pixels),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_retention",
+    title: "Player retention by week",
+    description: "New players per week over the last N weeks, plus how many shipped a project. " + NO_PII,
+    requirement: "owner",
+    input: z.object({
+      weeks: z.number().int().min(1).max(26).optional().describe("1-26, default 8"),
+    }),
+    run: async (_a, args, q) => {
+      const weeks = args.weeks ?? 8;
+      const rows = await q(
+        `select date_trunc('week', u.created_at) as week,
+                count(*)::int as new_players,
+                count(*) filter (where exists (select 1 from projects p where p.user_id = u.id and p.shipped_at is not null))::int as shipped
+           from users u
+          where u.created_at >= now() - ($1::int * interval '1 week')
+          group by 1 order by 1 desc`,
+        [weeks],
+      );
+      return {
+        weeks,
+        rows: rows.map((r) => ({ week: isoOrNull(r.week), new_players: finiteNumber(r.new_players), shipped: finiteNumber(r.shipped) })),
+      };
+    },
+  }),
 ];
 
 // Helpers used by the tools above.
