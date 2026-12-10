@@ -1,8 +1,11 @@
 {
   "mcpServers": {
-    "orchard": {
+    "pixl": {
       "type": "http",
-      "url": "https://mcp.k.hackclub.dev"
+      "url": "https://dash.pixl.hackclub.com/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${PIXL_MCP_TOKEN}"
+      }
     }
   }
 }
