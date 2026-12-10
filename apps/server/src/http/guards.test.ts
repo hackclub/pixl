@@ -19,10 +19,12 @@ setAuditWriter(async (row) => void audits.push(row));
 const DASH_KEY = "a".repeat(48);
 const INTERNAL_KEY = "b".repeat(48);
 const PIXO_KEY = "c".repeat(48);
+const MCP_KEY = "d".repeat(48);
 const keys = {
   SERVICE_KEY_PIXL_DASHBOARD: DASH_KEY,
   SERVICE_KEY_INTERNAL_DASHBOARD: INTERNAL_KEY,
   SERVICE_KEY_PIXO: PIXO_KEY,
+  SERVICE_KEY_PIXL_MCP: MCP_KEY,
 };
 
 // The same middleware order index.ts uses, minus rate limits and the real
@@ -56,6 +58,7 @@ beforeAll(async () => {
   );
   app.get("/api/admin/online", (req, res) => res.json({ ok: true, service: req.service }));
   app.get("/api/admin/queue", (req, res) => res.json({ ok: true, service: req.service }));
+  app.get("/api/admin/mcp/stats", (req, res) => res.json({ ok: true, service: req.service }));
   server = createServer(app);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -225,6 +228,7 @@ describe("service keys", () => {
     expect(matchServiceKey(DASH_KEY, keys)).toBe("pixl-dashboard");
     expect(matchServiceKey(INTERNAL_KEY, keys)).toBe("internal-dashboard");
     expect(matchServiceKey(PIXO_KEY, keys)).toBe("pixo");
+    expect(matchServiceKey(MCP_KEY, keys)).toBe("pixl-mcp");
     expect(matchServiceKey("nope", keys)).toBeNull();
     expect(matchServiceKey("", keys)).toBeNull();
     const short = "s".repeat(MIN_SERVICE_KEY_LENGTH - 1);
@@ -264,6 +268,18 @@ describe("service keys", () => {
     expect((await call(INTERNAL_KEY)).status).toBe(200);
     expect((await call(PIXO_KEY)).status).toBe(403);
     expect((await fetch(`${base}/api/admin/queue`)).status).toBe(401);
+  });
+
+  test("the MCP key can read only its allowlisted routes", async () => {
+    const call = (path: string, key: string) =>
+      fetch(`${base}${path}`, { headers: { "x-pixl-service-key": key } });
+    expect((await call("/api/admin/mcp/stats", MCP_KEY)).status).toBe(200);
+    expect((await call("/api/admin/mcp/stats", INTERNAL_KEY)).status).toBe(200);
+    // Anything outside MCP_ADMIN_ROUTES is a 403, not a 401: the key is real,
+    // it is just not permitted here.
+    expect((await call("/api/admin/online", MCP_KEY)).status).toBe(403);
+    expect((await call("/api/admin/queue", MCP_KEY)).status).toBe(403);
+    expect((await call("/api/admin/mcp/stats", "")).status).toBe(401);
   });
 });
 

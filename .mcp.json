@@ -1,8 +1,11 @@
 {
   "mcpServers": {
-    "orchard": {
-      "type": "http",
-      "url": "https://mcp.k.hackclub.dev"
+    "pixl": {
+      "command": "bun",
+      "args": ["run", "apps/pixl-mcp/src/index.ts"],
+      "env": {
+        "PIXL_MCP_SERVICE_KEY": "${PIXL_MCP_SERVICE_KEY}"
+      }
     }
   }
 }

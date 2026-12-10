@@ -46,12 +46,13 @@ jobs:
       - name: Install (workspace)
         run: bun install --frozen-lockfile
 
-      # apps/server, apps/internal-dashboard and apps/pixorpheus build from
-      # their own folder in Docker with --frozen-lockfile, so their standalone
-      # lockfiles must stay in sync with package.json too.
+      # apps/server, apps/internal-dashboard, apps/pixorpheus and
+      # apps/pixl-mcp build/run from their own folder in Docker or on a staff
+      # machine with --frozen-lockfile, so their standalone lockfiles must stay
+      # in sync with package.json too.
       - name: Verify standalone lockfiles
         run: |
-          for app in server internal-dashboard pixorpheus; do
+          for app in server internal-dashboard pixorpheus pixl-mcp; do
             tmp="$(mktemp -d)"
             cp "apps/$app/package.json" "apps/$app/bun.lock" "$tmp/"
             (cd "$tmp" && bun install --frozen-lockfile --ignore-scripts > /dev/null)
@@ -63,6 +64,7 @@ jobs:
           bun run --cwd apps/internal-dashboard typecheck
           bun run --cwd apps/pixl-dashboard typecheck
           bun run --cwd apps/pixorpheus typecheck
+          bun run --cwd apps/pixl-mcp typecheck
 
       - name: Test
         run: |
@@ -70,6 +72,7 @@ jobs:
           bun run --cwd apps/internal-dashboard test
           bun run --cwd apps/pixl-dashboard test
           bun run --cwd apps/pixorpheus test
+          bun run --cwd apps/pixl-mcp test
 
       # The budget page is a server-rendered route; typechecks alone won't
       # catch Next.js production build or route compilation errors.

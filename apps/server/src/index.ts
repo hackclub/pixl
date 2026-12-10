@@ -30,6 +30,7 @@ import showNTellRouter from "./routes/showNTell.js";
 import formsRouter from "./routes/forms.js";
 import operationsRouter from "./routes/operations.js";
 import journalsPublicRouter from "./routes/journalsPublic.js";
+import mcpRouter from "./routes/mcp.js";
 import macondoRouter from "./macondo/routes.js";
 import yswsRouter from "./ysws/routes.js";
 import { rateLimit } from "./rateLimit.js";
@@ -104,6 +105,7 @@ app.use(showNTellRouter);
 app.use(formsRouter);
 app.use(operationsRouter);
 app.use(journalsPublicRouter);
+app.use(mcpRouter);
 app.use(macondoRouter);
 app.use(yswsRouter);
 

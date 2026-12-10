@@ -56,6 +56,7 @@ Header `x-pixl-service-key`. Each caller has its own key, compared with
 | `SERVICE_KEY_PIXL_DASHBOARD` | Pixl Dashboard backend | `POST /auth/exchange` only |
 | `SERVICE_KEY_INTERNAL_DASHBOARD` | Pixl Internal Dashboard | `/api/admin/*` |
 | `SERVICE_KEY_PIXO` | Pixo | `/api/admin/*` routes Pixo already uses |
+| `SERVICE_KEY_PIXL_MCP` | Pixl MCP (`apps/pixl-mcp`) | only the read-only, non-PII `/api/admin/mcp/*` routes in `MCP_ADMIN_ROUTES` |
 
 Replaces `ADMIN_API_KEY` / `x-admin-key` and `?key=` on admin routes. A request
 whose service key doesn't match is `401` + `auth.service_key_rejected`.
