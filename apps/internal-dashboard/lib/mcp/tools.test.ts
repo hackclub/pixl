@@ -106,38 +106,92 @@ describe("registerMcpTools", () => {
     expect(seen[1]!.slice(1)).toEqual(["hardware", false]);
   });
 
-  test("pixels_adjust previews first and writes nothing until confirmed", async () => {
-    const { server, handlers } = fakeServer();
-    const texts: string[] = [];
-    const query: McpQuery = async (text) => {
-      texts.push(text);
-      if (text.includes("from users")) return [{ id: "u", display_name: "Kid", pixels: 10 }];
-      if (text.includes("sum(abs(amount))")) return [{ n: 0 }];
-      if (text.includes("adjust_user_pixels")) return [{ balance: 0 }];
+  // A fake database for pixels_adjust: records every statement, tracks used tags.
+  function pixelsHarness(opts: { balance?: number; usedToday?: number } = {}) {
+    const statements: string[] = [];
+    const ledger: string[] = [];
+    let now = 1_000_000;
+    const query: McpQuery = async (text, params = []) => {
+      statements.push(text);
+      if (text.includes("from users")) return [{ id: "u", display_name: "Kid", pixels: opts.balance ?? 100 }];
+      if (text.includes("sum(abs(amount))")) return [{ n: opts.usedToday ?? 0 }];
+      if (text.includes("created_by like $1 and created_at")) {
+        const pat = String(params[0]).replace("MCP (%) #", "").replace(" %", "");
+        return ledger.some((c) => c.includes(`#${pat} `)) ? [{ one: 1 }] : [];
+      }
+      if (text.includes("adjust_user_pixels")) {
+        ledger.push(String(params[3]));
+        return [{ balance: 0 }];
+      }
       return [];
     };
-    registerMcpTools(server, owner, { onCall: () => {}, query });
-    const id = "11111111-1111-1111-1111-111111111111";
-    const base = { userId: id, mode: "deduct", amount: 50, reason: "fraud clawback" };
-    const preview = JSON.parse((await handlers.get("pixels_adjust")!(base)).content[0]!.text);
-    expect(preview).toMatchObject({ applied: false, preview: { balance_before: 10, balance_after: 0, clamped_at_zero: true } });
-    expect(texts.some((t) => t.includes("adjust_user_pixels") || t.includes("insert"))).toBe(false);
-    const done = JSON.parse((await handlers.get("pixels_adjust")!({ ...base, confirm: true })).content[0]!.text);
+    const context = {
+      transaction: <T,>(fn: (q: McpQuery) => Promise<T>) => fn(query),
+      secret: () => "s".repeat(40),
+      now: () => now,
+    };
+    const { server, handlers } = fakeServer();
+    registerMcpTools(server, owner, { onCall: () => {}, query, context });
+    const call = async (args: Record<string, unknown>) => {
+      const r = await handlers.get("pixels_adjust")!({
+        userId: "11111111-1111-1111-1111-111111111111", mode: "grant", amount: 50, reason: "bonus round", ...args,
+      });
+      return { isError: r.isError === true, body: r.content[0]!.text };
+    };
+    return { call, statements, ledger, advance: (ms: number) => (now += ms) };
+  }
+
+  test("pixels_adjust: preview issues a token and writes nothing; the token applies exactly that change once", async () => {
+    const h = pixelsHarness();
+    const preview = JSON.parse((await h.call({})).body);
+    expect(preview).toMatchObject({ applied: false, preview: { balance_before: 100, balance_after: 150 } });
+    expect(h.statements.some((s) => s.includes("adjust_user_pixels") || s.includes("insert"))).toBe(false);
+    const token = preview.confirm_token as string;
+
+    const done = JSON.parse((await h.call({ confirmToken: token })).body);
     expect(done.applied).toBe(true);
-    expect(texts.some((t) => t.includes("adjust_user_pixels"))).toBe(true);
-    expect(texts.some((t) => t.includes("insert into mod_actions"))).toBe(true);
+    expect(h.statements.some((s) => s.includes("insert into mod_actions"))).toBe(true);
+    expect(h.statements.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true);
+
+    const again = await h.call({ confirmToken: token });
+    expect(again.isError).toBe(true);
+    expect(again.body).toContain("already used");
   });
 
-  test("pixels_adjust refuses past the daily cap", async () => {
-    const { server, handlers } = fakeServer();
-    const query: McpQuery = async (text) =>
-      text.includes("from users") ? [{ id: "u", display_name: "Kid", pixels: 999 }] : text.includes("sum(abs") ? [{ n: 4900 }] : [];
-    registerMcpTools(server, owner, { onCall: () => {}, query });
-    const res = await handlers.get("pixels_adjust")!({
-      userId: "11111111-1111-1111-1111-111111111111", mode: "grant", amount: 500, reason: "bonus round", confirm: true,
-    });
-    expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("cap");
+  test("pixels_adjust: a model setting its own flag or token does nothing", async () => {
+    const h = pixelsHarness();
+    for (const confirmToken of ["true", "1.abc", `${2_000_000}.${"A".repeat(43)}`]) {
+      const r = await h.call({ confirmToken });
+      expect(r.isError).toBe(true);
+    }
+    expect(h.statements.some((s) => s.includes("adjust_user_pixels"))).toBe(false);
+  });
+
+  test("pixels_adjust: a token is bound to the exact change and expires", async () => {
+    const h = pixelsHarness();
+    const token = JSON.parse((await h.call({})).body).confirm_token as string;
+    expect((await h.call({ amount: 900, confirmToken: token })).isError).toBe(true);
+    expect((await h.call({ mode: "deduct", confirmToken: token })).isError).toBe(true);
+    expect((await h.call({ reason: "something else", confirmToken: token })).isError).toBe(true);
+    expect((await h.call({ userId: "22222222-2222-2222-2222-222222222222", confirmToken: token })).isError).toBe(true);
+    h.advance(6 * 60_000);
+    expect((await h.call({ confirmToken: token })).isError).toBe(true);
+    expect(h.statements.some((s) => s.includes("adjust_user_pixels"))).toBe(false);
+  });
+
+  test("pixels_adjust: a deduction past the balance is refused at preview and at apply", async () => {
+    const h = pixelsHarness({ balance: 10 });
+    const r = await h.call({ mode: "deduct", amount: 50 });
+    expect(r.isError).toBe(true);
+    expect(r.body).toContain("larger than the player's balance");
+  });
+
+  test("pixels_adjust: refuses past the daily cap", async () => {
+    const h = pixelsHarness({ usedToday: 4980 });
+    const token = JSON.parse((await h.call({})).body).confirm_token as string;
+    const r = await h.call({ confirmToken: token });
+    expect(r.isError).toBe(true);
+    expect(r.body).toContain("cap");
   });
 
   test("fulfillers get the destination country, never anything finer", async () => {

@@ -67,7 +67,7 @@ role check on top.
 | `player_detail` | owner | One player: projects, pixel ledger, moderation log, bans, orders |
 | `pixels_ledger` | owner | Recent pixel transactions, filterable by player |
 | `project_full` | owner | Every staff-visible project field, any status |
-| `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then `confirm: true`) |
+| `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then the confirm token) |
 | `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
 | `owner_team` | owner | Who holds which staff role |
 | `owner_mcp_tokens` | owner | Active tokens: owner, name, expiry, last use |
@@ -77,7 +77,7 @@ Owners satisfy every role gate, so they get all of the above.
 ## Rules for adding a tool
 
 1. Read-only by default. A write tool is owner-only, sets `write: true` (clients
-   then prompt), requires a reason, previews before a `confirm: true` call, is
+   then prompt), requires a reason, previews first and applies only with a single-use confirm token the server signed, is
    capped per call and per day, and writes the same ledger and moderation-log
    rows as the dashboard. No verdict, ban or payout-approval tools, no SQL
    passthrough.
