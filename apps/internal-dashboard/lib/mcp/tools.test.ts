@@ -85,15 +85,17 @@ describe("registerMcpTools", () => {
     registerMcpTools(server as never, owner, { onCall: () => {}, query: async () => [] });
     expect(registered.size).toBe(names(owner).length);
     const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
-    expect(writers).toEqual(["pixels_adjust", "player_notify", "order_claim", "order_unclaim", "order_fulfill"]);
+    // pixels_adjust is the only write on purpose: the extra order and notify
+    // writers were removed (9bef4f3a). Adding a writer must be a deliberate edit here.
+    expect(writers).toEqual(["pixels_adjust"]);
     for (const [n, c] of registered) {
       expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
       expect(c.annotations.destructiveHint).toBe(writers.includes(n));
     }
-    const ownerOnlyWriters = ["pixels_adjust", "player_notify"];
-    for (const a of [reviewer, helper, fulfiller, fraudOnly]) for (const w of ownerOnlyWriters) expect(names(a)).not.toContain(w);
-    for (const a of [reviewer, helper, fraudOnly]) for (const w of ["order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
-    for (const w of ["order_claim", "order_unclaim", "order_fulfill"]) expect(names(fulfiller)).toContain(w);
+    for (const a of [reviewer, helper, fulfiller, fraudOnly]) expect(names(a)).not.toContain("pixels_adjust");
+    // The removed writers must not come back for any role, owners included.
+    for (const a of [owner, reviewer, helper, fulfiller, fraudOnly])
+      for (const w of ["player_notify", "order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
   });
 
   test("a reviewer scoped to hardware cannot search software or later-stage projects", async () => {

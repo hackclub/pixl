@@ -5,6 +5,7 @@ import { decryptPII } from "../crypto";
 import { sql } from "../pgCompat";
 import { validSessionSecret } from "../session";
 import { confirmTag, signConfirm, verifyConfirm } from "./confirm";
+import { loadLevelDistribution } from "./levels";
 import { firstPassAccess, listShippedProjects } from "../db";
 import { PRECHECK_HIDE_MS } from "../precheck";
 import { canReadReviewEvidence } from "../reviewAccess";
@@ -1505,8 +1506,7 @@ export const TOOLS: McpToolDef[] = [
     requirement: "owner",
     input: noInput,
     run: async (_a, _args, q) => {
-      const rows = await q(`select level, count(*)::int as players from users group by level order by level`);
-      return { levels: rows.map((r) => ({ level: finiteNumber(r.level), players: finiteNumber(r.players) })) };
+      return { levels: await loadLevelDistribution(q) };
     },
   }),
 
