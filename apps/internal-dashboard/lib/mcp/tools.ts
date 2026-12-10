@@ -10,6 +10,7 @@ import { PRECHECK_HIDE_MS } from "../precheck";
 import { canReadReviewEvidence } from "../reviewAccess";
 import { openableQueueIds } from "../reviewAssignment";
 import { isSafeUrl } from "../safeUrl";
+import { checkLink } from "./ssrfGuard";
 import { dmUser } from "../slack";
 import {
   describeRequirement,
@@ -1291,38 +1292,16 @@ export const TOOLS: McpToolDef[] = [
         args.urls.map(async (raw) => {
           const url = safeHttp(raw);
           if (!url) return { url: raw, ok: false, error: "invalid_url" };
-          try {
-            const parsed = new URL(url);
-            if (!isPublicHost(parsed.hostname)) return { url, ok: false, error: "blocked_host" };
-            let current = url;
-            let res: Response | null = null;
-            for (let hop = 0; hop < 5; hop++) {
-              const r = await fetch(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) });
-              if (r.status >= 300 && r.status < 400) {
-                const loc = r.headers.get("location");
-                if (!loc) { res = r; break; }
-                const next = new URL(loc, current);
-                if (next.protocol !== "http:" && next.protocol !== "https:") return { url, ok: false, error: "bad_redirect" };
-                if (!isPublicHost(next.hostname)) return { url, ok: false, error: "blocked_host" };
-                current = next.toString();
-                continue;
-              }
-              res = r;
-              break;
-            }
-            if (!res) return { url, ok: false, error: "too_many_redirects" };
-            const len = Number(res.headers.get("content-length"));
-            return {
-              url,
-              final_url: res.url || current,
-              status: res.status,
-              ok: res.ok,
-              content_type: safeText(res.headers.get("content-type"), 80),
-              content_length: Number.isFinite(len) ? len : null,
-            };
-          } catch {
-            return { url, ok: false, error: "unreachable" };
-          }
+          const r = await checkLink(url);
+          if ("error" in r) return { url, ok: false, error: r.error };
+          return {
+            url,
+            final_url: r.finalUrl,
+            status: r.status,
+            ok: r.ok,
+            content_type: safeText(r.contentType, 80),
+            content_length: r.contentLength,
+          };
         }),
       );
       return { results };
@@ -2078,24 +2057,6 @@ export const TOOLS: McpToolDef[] = [
 ];
 
 // Helpers used by the tools above.
-function isPublicHost(host: string): boolean {
-  const h = host.toLowerCase();
-  if (h === "localhost" || h === "0.0.0.0") return false;
-  if (h === "169.254.169.254" || h.endsWith(".internal")) return false;
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    if (a === 10) return false;
-    if (a === 127) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 0) return false;
-  }
-  if (h === "::1" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80")) return false;
-  return true;
-}
-
 function slackIdFromLabelSafe(label: string): string {
   const m = label.match(/\(([^()]+)\)\s*$/);
   return m ? m[1] : label;
