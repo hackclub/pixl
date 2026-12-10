@@ -58,9 +58,11 @@ role check on top.
 | `review_queue_list` | reviewer | First-pass projects you may open (same lock rules as the queue page) |
 | `review_project_evidence` | reviewer | Public fields, hours, AI pre-check status, journal entries |
 | `review_my_activity` | reviewer | Your own verdict counts, 7 and 30 days |
-| `orders_queue` | fulfiller | Orders for fulfilment, no buyer identity or address |
+| `orders_queue` | fulfiller | Orders for fulfilment with destination country and shop region; no buyer identity or street address |
+| `orders_open_by_country` | fulfiller | Open orders grouped by country and item, for batching and local-supplier hunts |
+| `shop_item_sources` | fulfiller | Per-region price, supplier and alternate links for an item |
 | `project_timeline` | reviewer | A project's events in order: ships, verdicts and notes to the maker, pixel credits, journals |
-| `order_detail` | fulfiller | One order in full except the ship-to address and the buyer's note |
+| `order_detail` | fulfiller | One order in full, with country, shop region and supplier links; no street address or buyer note |
 | `player_find` | owner | Players by display name or exact Slack id, with balance |
 | `player_detail` | owner | One player: projects, pixel ledger, moderation log, bans, orders |
 | `pixels_ledger` | owner | Recent pixel transactions, filterable by player |

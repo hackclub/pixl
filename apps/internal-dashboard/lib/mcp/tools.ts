@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { decryptPII } from "../crypto";
 import { firstPassAccess, listShippedProjects } from "../db";
 import { PRECHECK_HIDE_MS } from "../precheck";
 import { canReadReviewEvidence } from "../reviewAccess";
@@ -138,6 +139,22 @@ async function withoutReserved<T extends { id: number; status: string }>(access:
     rows.map(async (p) => p.status !== "shipped" || (await firstPassAccess(p.id, access.session.slackId, false)).ok),
   );
   return rows.filter((_p, i) => keep[i]);
+}
+
+// Country only, decrypted: the same thing the dashboard shows fulfillers who
+// may not see full buyer details. Nothing finer is ever selected into a result.
+function countryOf(raw: unknown): string {
+  return safeText(decryptPII(raw as string | null), 60);
+}
+
+function safeHttp(raw: unknown): string | null {
+  const text = safeText(raw, 2048);
+  try {
+    const u = new URL(text);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 const MAX_ADJUST = 1000;
@@ -428,7 +445,7 @@ export const TOOLS: McpToolDef[] = [
     name: "orders_queue",
     title: "Shop order queue",
     description:
-      "Shop orders for fulfilment, newest first: id, item, option, quantity, status, timestamps, whether you hold the claim and whether it is flagged, plus counts by status. Buyer identity, addresses, notes and payment links are not included.",
+      "Shop orders for fulfilment, newest first: id, item, option, quantity, status, timestamps, whether you hold the claim and whether it is flagged, plus counts by status. The destination country is included (nothing finer) so you can look up local suppliers. Buyer identity, street addresses, notes and payment links are not included.",
     requirement: "fulfiller",
     input: z.object({
       status: z.enum(ORDER_STATUSES).optional(),
@@ -436,11 +453,14 @@ export const TOOLS: McpToolDef[] = [
     }),
     run: async (access, args, q) => {
       const rows = await q(
-        `select id, item_name, option, quantity, status, created_at, claimed_at, shipped_at,
-                (claimed_by_slack = $1) as mine, (flagged_at is not null) as flagged
-           from shop_orders
-          where ($2::text is null or status = $2)
-          order by created_at desc, id desc limit $3`,
+        `select o.id, o.item_name, o.option, o.quantity, o.status, o.created_at, o.claimed_at, o.shipped_at,
+                (o.claimed_by_slack = $1) as mine, (o.flagged_at is not null) as flagged,
+                i.region as item_region, u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where ($2::text is null or o.status = $2)
+          order by o.created_at desc, o.id desc limit $3`,
         [access.session.slackId, args.status ?? null, args.limit ?? 20],
       );
       const counts = await q(`select status, count(*)::int as n from shop_orders group by status order by status`);
@@ -457,6 +477,8 @@ export const TOOLS: McpToolDef[] = [
           shipped_at: isoOrNull(r.shipped_at),
           claimed_by_me: r.mine === true,
           flagged: r.flagged === true,
+          shop_region: safeText(r.item_region, 20),
+          ship_to_country: countryOf(r.address_country),
         })),
       };
     },
@@ -528,7 +550,7 @@ export const TOOLS: McpToolDef[] = [
     name: "order_detail",
     title: "Shop order detail",
     description:
-      "One shop order in full except who it ships to: item, option, quantity, price in pixels, every pipeline stage with its time, tracking number, payment link, who claimed and fulfilled it, cost, flag and the staff note. The buyer is shown by in-game display name only; no address, phone or email, and the buyer's own note (it often holds an address) is left out. " +
+      "One shop order in full except the street address: item, option, quantity, price in pixels, every pipeline stage with its time, tracking number, payment link, who claimed and fulfilled it, cost, flag and the staff note. The buyer is shown by in-game display name and destination COUNTRY only, plus the shop region and the item's supplier links, so you can check local sites. No street address, phone or email, and the buyer's own note (it often holds an address) is left out. " +
       UNTRUSTED,
     requirement: "fulfiller",
     input: z.object({ id: z.number().int().positive() }),
@@ -539,8 +561,11 @@ export const TOOLS: McpToolDef[] = [
                 o.created_at, o.claimed_at, o.ordered_at, o.credited_at, o.shipped_at, o.done_at,
                 o.fulfilled_at, o.fulfilled_by, o.claimed_by_slack, o.tracking, o.hcb_link,
                 o.actual_cost_usd, o.fulfillment_pixels_paid, o.flagged_at, o.flagged_by,
-                o.flag_note, o.note, u.display_name as buyer
+                o.flag_note, o.note, u.display_name as buyer, u.address_country,
+                i.region as item_region, i.category as item_category, i.description as item_description,
+                i.price_source_url, i.alt_source_url
            from shop_orders o left join users u on u.id = o.user_id
+           left join shop_items i on i.id = o.item_id
           where o.id = $1 limit 1`,
         [args.id],
       );
@@ -556,6 +581,12 @@ export const TOOLS: McpToolDef[] = [
           quantity: finiteNumber(r.quantity),
           status: safeText(r.status, 16),
           buyer_display_name: safeText(r.buyer, 80),
+          ship_to_country: countryOf(r.address_country),
+          shop_region: safeText(r.item_region, 20),
+          item_category: safeText(r.item_category, 40),
+          item_description: safeText(r.item_description, 600),
+          source_url: safeHttp(r.price_source_url),
+          alt_source_url: safeHttp(r.alt_source_url),
           stages: {
             placed: isoOrNull(r.created_at),
             claimed: isoOrNull(r.claimed_at),
@@ -574,6 +605,79 @@ export const TOOLS: McpToolDef[] = [
           staff_note: safeText(r.note, 500),
         },
       };
+    },
+  }),
+
+
+  defineTool({
+    name: "shop_item_sources",
+    title: "Shop item suppliers",
+    description:
+      "Where to buy a shop item, per region: price in pixels, supplier link, alternate link, category, whether it is active and the option list. Search by item name substring or by id. Use it with order_detail's ship_to_country to look for a local supplier. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({
+      q: z.string().trim().min(2).max(64).optional().describe("Substring of the item name"),
+      id: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(30).optional().describe("1-30, default 15"),
+    }),
+    run: async (_a, args, q) => {
+      if (!args.q && !args.id) throw new McpToolError("Give a name substring (q) or an item id.");
+      const rows = await q(
+        `select id, name, region, price, category, active, options, description, price_source_url, alt_source_url
+           from shop_items
+          where reserved_user_id is null
+            and ($1::bigint is null or id = $1)
+            and ($2::text is null or strpos(lower(name), lower($2)) > 0)
+          order by name, region limit $3`,
+        [args.id ?? null, args.q ?? null, args.limit ?? 15],
+      );
+      return {
+        items: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          name: safeText(r.name, 120),
+          region: safeText(r.region, 20),
+          price_pixels: finiteNumber(r.price),
+          category: safeText(r.category, 40),
+          active: r.active === true,
+          options: Array.isArray(r.options) ? (r.options as unknown[]).slice(0, 30).map((o) => safeText(o, 80)) : [],
+          description: safeText(r.description, 400),
+          source_url: safeHttp(r.price_source_url),
+          alt_source_url: safeHttp(r.alt_source_url),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "orders_open_by_country",
+    title: "Open orders by country",
+    description:
+      "Open (pending or claimed) orders grouped by destination country and item, so you can batch purchases or find countries that need a local supplier. Counts and order ids only; no buyer identity.",
+    requirement: "fulfiller",
+    input: z.object({ status: z.enum(["pending", "claimed"]).optional().describe("Default both") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.quantity, i.region as item_region, u.address_country
+           from shop_orders o
+           left join shop_items i on i.id = o.item_id
+           left join users u on u.id = o.user_id
+          where ($1::text is null and o.status in ('pending', 'claimed')) or o.status = $1
+          order by o.created_at limit 1000`,
+        [args.status ?? null],
+      );
+      const groups = new Map<string, { country: string; item: string; shop_region: string; orders: number; units: number; order_ids: number[] }>();
+      for (const r of rows) {
+        const country = countryOf(r.address_country) || "unknown";
+        const item = safeText(r.item_name, 120);
+        const key = `${country}\u0000${item}`;
+        const g = groups.get(key) ?? { country, item, shop_region: safeText(r.item_region, 20), orders: 0, units: 0, order_ids: [] };
+        g.orders += 1;
+        g.units += Math.max(0, finiteNumber(r.quantity));
+        if (g.order_ids.length < 20) g.order_ids.push(finiteNumber(r.id));
+        groups.set(key, g);
+      }
+      return { groups: [...groups.values()].sort((a, b) => a.country.localeCompare(b.country) || b.orders - a.orders) };
     },
   }),
 

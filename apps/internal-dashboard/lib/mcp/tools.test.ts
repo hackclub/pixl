@@ -140,6 +140,23 @@ describe("registerMcpTools", () => {
     expect(res.content[0]!.text).toContain("cap");
   });
 
+  test("fulfillers get the destination country, never anything finer", async () => {
+    const { server, handlers } = fakeServer();
+    const row = {
+      id: 1, item_name: "Hoodie", option: "M", quantity: 1, status: "pending", display_name: "kid",
+      address_country: "Germany", address_city: "Berlin", address_line1: "1 Main St", address_postal: "10115",
+      item_region: "EUROPE", price_source_url: "https://shop.example/hoodie", created_at: "2026-12-01T00:00:00Z",
+    };
+    registerMcpTools(server, fulfiller, { onCall: () => {}, query: async () => [row] });
+    for (const [tool, args] of [["orders_queue", {}], ["order_detail", { id: 1 }], ["orders_open_by_country", {}]] as const) {
+      const text = (await handlers.get(tool)!(args)).content[0]!.text;
+      expect(text).toContain("Germany");
+      for (const secret of ["Berlin", "1 Main St", "10115"]) expect(text).not.toContain(secret);
+    }
+    const sources = (await handlers.get("shop_item_sources")!({ q: "hood" })).content[0]!.text;
+    expect(sources).toContain("shop.example");
+  });
+
   test("order_detail and player_detail never return personal columns", async () => {
     const { server, handlers } = fakeServer();
     const dirty = {
