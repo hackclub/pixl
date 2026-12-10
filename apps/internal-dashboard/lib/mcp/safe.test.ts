@@ -7,7 +7,7 @@ import {
   toSafePlayer,
   toSafeProject,
   type McpQuery,
-} from "./service.js";
+} from "./safe";
 
 // A row carrying every PII / review-secret column this surface must never
 // return. The serializers are default-deny, so extra columns simply vanish.

@@ -100,6 +100,14 @@ export function buildNav(access: AdminAccess): NavModel {
     },
   ];
 
+  // Every staff role may mint an MCP token for itself (what it can do still
+  // follows the role), so this one is not gated.
+  all.push({
+    label: "Account",
+    glyph: "person",
+    items: [{ href: "/mcp", label: "MCP access", glyph: "code" }],
+  });
+
   return { primary, groups: all.filter((g) => g.items.length > 0) };
 }
 

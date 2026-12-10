@@ -1,8 +1,7 @@
-import { sql } from "../db/pgCompat.js";
-import { cachedQueueStats, type QueueStats } from "../queueStats.js";
+import { sql } from "../pgCompat";
 
-// Read-only queries behind /api/admin/mcp/* (routes/mcp.ts). This module is
-// the only place the Pixl MCP surface touches Postgres, and it never uses
+// Read-only queries behind the staff MCP endpoint (app/api/mcp, lib/mcp/tools.ts).
+// Every MCP query goes through this module or reads explicit columns, never
 // `select *`: every response field is built from an explicit allowlist below
 // so a migration that adds a new PII column cannot silently start leaking it.
 //
@@ -11,7 +10,7 @@ import { cachedQueueStats, type QueueStats } from "../queueStats.js";
 // hackatime_token / oauth_id / slack_id, and project review notes, AI review
 // text, bans, rejections, holds and Airtable ids. A player is identified here
 // only by the in-game display name they chose themselves, and only when the
-// caller already knows their Slack id. See apps/pixl-mcp/README.md.
+// caller already knows their Slack id. See lib/mcp/README.md.
 
 export type McpQuery = (
   text: string,
@@ -88,7 +87,7 @@ export interface SearchProjectsInput {
 // text cannot rewrite a terminal or the MCP client's UI, then cap length.
 // Text is still untrusted data: tool descriptions tell the model never to
 // treat it as instructions.
-function safeText(raw: unknown, max: number): string {
+export function safeText(raw: unknown, max: number): string {
   return String(raw ?? "")
     // OSC and CSI control sequences, including ANSI colours.
     .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
@@ -101,12 +100,12 @@ function safeText(raw: unknown, max: number): string {
     .slice(0, max);
 }
 
-function finiteNumber(raw: unknown, fallback = 0): number {
+export function finiteNumber(raw: unknown, fallback = 0): number {
   const n = typeof raw === "number" ? raw : Number(raw);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function isoOrNull(raw: unknown): string | null {
+export function isoOrNull(raw: unknown): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
   const date = raw instanceof Date ? raw : new Date(String(raw));
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
@@ -302,12 +301,3 @@ export async function getPlayer(
   const row = rows[0];
   return row ? toSafePlayer(row) : null;
 }
-
-// Swappable in route tests; production always uses the live DB.
-export const mcpDeps = {
-  stats: (): Promise<McpStats> => loadStats(),
-  queue: (): Promise<QueueStats> => cachedQueueStats(),
-  searchProjects: (input: SearchProjectsInput): Promise<SafeProject[]> => searchProjects(input),
-  getProject: (id: number): Promise<SafeProject | null> => getProject(id),
-  getPlayer: (slackId: string): Promise<SafePlayer | null> => getPlayer(slackId),
-};

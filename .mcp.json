@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "pixl": {
-      "command": "bun",
-      "args": ["run", "apps/pixl-mcp/src/index.ts"],
-      "env": {
-        "PIXL_MCP_SERVICE_KEY": "${PIXL_MCP_SERVICE_KEY}"
+      "type": "http",
+      "url": "https://dash.pixl.hackclub.com/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${PIXL_MCP_TOKEN}"
       }
     }
   }

@@ -1,0 +1,93 @@
+# Staff MCP
+
+A read-only MCP endpoint at `/api/mcp` on the internal dashboard
+(`dash.pixl.hackclub.com`). Any staff role can use it from Claude Code, Claude
+Desktop or another MCP client, and sees only the tools their role allows.
+
+## Why it lives here
+
+The dashboard already owns the role rules (`lib/roles.ts`), the audit log and the
+review/ticket/order queries. Hosting the MCP next to them means there is one
+definition of who may do what, and a reviewer needs no checkout, no Bun and no
+shared secret: one URL and a personal token.
+
+Do **not** point a generic database MCP (Orchard, raw Postgres) at production
+instead. Read-only SQL is still full-database access: it can select every legal
+name, birthday and address, send them to a model provider, bypass the PII role
+rules and leave no per-tool audit.
+
+## Authorization
+
+- **Identity**: a personal access token (`pxm_` + 256 random bits) minted on the
+  `/mcp` page by someone who is already signed in through Hack Club Auth and
+  holds a staff role. Only its SHA-256 is stored (`mcp_tokens`, migration 0249).
+  It is shown once.
+- **Power**: none of its own. Every request re-resolves the owner's role from
+  `ADMIN_SLACK_IDS` and the `admins` / `helpers` / `fulfillers` tables
+  (`accessFor`). Remove someone from the team and their tokens stop working on
+  their next call. A token can never do more than its owner can in the dashboard.
+- **Tools**: registered per role (`tools/list` shows exactly what the caller may
+  use) and checked again on every call. See the role column below.
+- **Limits**: 5 active tokens per person, 90 days maximum (30 default),
+  120 calls a minute per token, 64 KiB request bodies, 150 KB responses.
+  Owners can see and revoke everyone's tokens on `/mcp`.
+- **Transport hygiene**: no cookies are read; a request carrying an `Origin`
+  header (a browser) is refused; a token in the query string is refused;
+  responses are `no-store`.
+- **Audit**: each call writes `mcp.<tool>` to `audit_log` with the person's
+  Slack id, an opaque target (e.g. `project:42`) and the result. Search text,
+  player Slack ids and tokens are never recorded.
+
+OAuth is deliberately not used. Claude Code, Desktop and other desktop clients
+send a configured bearer header, which is simpler and easier to revoke than an
+OAuth flow. Claude.ai web connectors need OAuth; adding it later means making
+the dashboard an authorization server in front of Hack Club Auth, with the same
+role check on top.
+
+## Tools
+
+| Tool | Role | Returns |
+| --- | --- | --- |
+| `pixl_whoami` | any staff | Your current roles and the tools they unlock |
+| `pixl_stats` | any staff | Aggregate player, project, verdict counts |
+| `pixl_search_projects` | any staff | Live projects by title, status, ship date |
+| `pixl_project` | any staff | One live project's public fields |
+| `pixl_player` | helper | One player by exact Slack id: display name, counts, hours |
+| `tickets_open` | helper | Support tickets (no Slack ids, no thread replies) |
+| `review_queue_summary` | reviewer | Queue counts within your hardware/software scope |
+| `review_queue_list` | reviewer | First-pass projects you may open (same lock rules as the queue page) |
+| `review_project_evidence` | reviewer | Public fields, hours, AI pre-check status, journal entries |
+| `review_my_activity` | reviewer | Your own verdict counts, 7 and 30 days |
+| `orders_queue` | fulfiller | Orders for fulfilment, no buyer identity or address |
+| `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
+| `owner_team` | owner | Who holds which staff role |
+| `owner_mcp_tokens` | owner | Active tokens: owner, name, expiry, last use |
+
+Owners satisfy every role gate, so they get all of the above.
+
+## Rules for adding a tool
+
+1. Read-only. No write tools, no SQL passthrough.
+2. Lowest role that needs it. Reuse the dashboard's own visibility rules
+   (`canReadReviewEvidence`, `openableQueueIds`, queue scope) rather than
+   re-deriving them.
+3. Default-deny fields: build the response from an explicit allowlist through
+   `safeText` and friends. No legal names, birthdays, ages, addresses, emails,
+   phones, player Slack ids, OAuth ids, tokens, review notes or AI review text,
+   **for any role, owners included**.
+4. Player-authored text is untrusted: say so in the tool description.
+5. Audit targets are opaque ids only.
+6. Add the tool to `tools.test.ts` (visibility per role and a dirty-row test).
+
+## Using it
+
+Mint a token on `/mcp`, then:
+
+```bash
+export PIXL_MCP_TOKEN="pxm_..."
+claude mcp add --transport http pixl https://dash.pixl.hackclub.com/api/mcp \
+  --header "Authorization: Bearer $PIXL_MCP_TOKEN"
+```
+
+The repo's `.mcp.json` already points at the endpoint and reads
+`PIXL_MCP_TOKEN` from your environment.

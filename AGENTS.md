@@ -19,7 +19,6 @@ Pixl is a Hack Club YSWS: a Godot multiplayer game plus the web/server/bot stack
 - `apps/pixl-dashboard` - player-facing Next.js 16 app on port 4901. Has no database; reads and writes go through `apps/server`.
 - `apps/internal-dashboard` - staff Next.js 16 app on port 4900. Talks to Postgres directly and to `apps/server` for admin APIs.
 - `apps/pixorpheus` - Pixo Slack bot. Bun ESM, Bolt v4, no build step. Slack uses Socket Mode; its HTTP server only serves in-cluster `/api/external/*`, webhooks, and health checks.
-- `apps/pixl-mcp` - local stdio MCP server for staff/agents. No DB access: it calls only the server's read-only, non-PII `/api/admin/mcp/*` routes with `SERVICE_KEY_PIXL_MCP`.
 - `apps/game` - Godot 4 client. Not a Bun app; open it in the Godot editor.
 - `packages/{config,theme,docs-engine,map-sync}` - build-time generators, not runtime imports. Exception: `pixl-dashboard` imports `@pixl/docs-engine` at runtime.
 - `apps/landing`, `apps/web-shell`, `apps/dashboard`, and `apps/pixo-dm` are leftover folders with no app code (only `node_modules`/build leftovers). Root `CLAUDE.md`, `DEVELOPER.md`, and `CONTRIBUTING.md` still describe the pre-rename layout (including obsolete commands like `bun run landing`); trust this file, `package.json`, and the code.
@@ -48,9 +47,6 @@ bun run --cwd apps/pixl-dashboard test
 bun run --cwd apps/pixorpheus typecheck
 bun run --cwd apps/pixorpheus test
 bun run --cwd apps/pixorpheus start
-bun run --cwd apps/pixl-mcp typecheck
-bun run --cwd apps/pixl-mcp test
-bun run --cwd apps/pixl-mcp start   # stdio; needs PIXL_MCP_SERVICE_KEY
 ```
 
 - Single test: from the app directory, `bun test path/to/file.test.ts`; add `-t "name"` to filter.
@@ -76,9 +72,9 @@ bun run npcs:bake       # DB npcs table -> apps/game/npcs.json (needs DATABASE_U
 - Server is deny-by-default: every non-admin route needs `Authorization: Bearer` unless listed in `apps/server/src/http/publicRoutes.ts`. Identity comes only from `req.session`; `?token=` is rejected.
 - Browser origins are exactly `config.urls.site/play/dash` (`src/http/origins.ts`); the WebSocket upgrade only accepts the play origin. No localhost or env bypass; do not reintroduce `ALLOW_*` flags.
 - `/api/admin/*` only accepts per-caller `x-pixl-service-key`; there is no shared admin key.
-- The Pixl MCP (`apps/pixl-mcp`) is read-only and non-PII by construction: its server key is allowlisted only on `MCP_ADMIN_ROUTES` (five `GET /api/admin/mcp/*` endpoints built from explicit field allowlists). Do not add SQL, write routes, PII fields, or name-based player search to it.
 - Validate every write with zod (`src/http/validate.ts`) and audit every mutation (`src/audit.ts`). Never put tokens, secrets, or decrypted PII in audit metadata.
 - Uploads must pass magic-byte checks (PNG/JPEG/WebP only) before reaching `sharp`. Never trust MIME type or filename.
+- Staff MCP (`apps/internal-dashboard/lib/mcp`, route `/api/mcp`): read-only, role-gated, non-PII for every role including owners. Auth is a personal `pxm_` bearer token minted on `/mcp` (SHA-256 stored, migration 0249); a token carries no power of its own, the owner's role is re-resolved on every call. Do not add write tools, SQL, name-based player search or PII fields, and register each tool with the lowest role that needs it.
 - Internal dashboard: staff mutations and staff API routes go through `lib/guard.ts` (`guardedAction`, `guardedRoute`; pages use `requirePage`). A test fails any unguarded `'use server'` export. Owner access comes only from `ADMIN_SLACK_IDS`; never add an in-app way to grant it.
 - Pixl dashboard: mutations are Server Actions through `lib/guarded-action.ts` (zod validation, exactly one server endpoint). The image-upload route is the exception and enforces its own session/Origin/type/size checks. Server Components read through `lib/server-api.ts`.
 - The game and Pixl Dashboard share no session: the game only opens plain allowlisted URLs from `apps/game/scripts/web_pages.gd`. No token handoff, localStorage, or postMessage.

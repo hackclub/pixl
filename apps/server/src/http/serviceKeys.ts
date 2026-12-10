@@ -6,13 +6,12 @@ import { auditRequestThrottled } from "../audit.js";
 // `x-pixl-service-key`. There is no shared admin key and no query-string key.
 export const SERVICE_KEY_HEADER = "x-pixl-service-key";
 
-export type ServiceName = "pixl-dashboard" | "internal-dashboard" | "pixo" | "pixl-mcp";
+export type ServiceName = "pixl-dashboard" | "internal-dashboard" | "pixo";
 
 export const SERVICE_KEY_ENV: Readonly<Record<ServiceName, string>> = Object.freeze({
   "pixl-dashboard": "SERVICE_KEY_PIXL_DASHBOARD",
   "internal-dashboard": "SERVICE_KEY_INTERNAL_DASHBOARD",
   pixo: "SERVICE_KEY_PIXO",
-  "pixl-mcp": "SERVICE_KEY_PIXL_MCP",
 });
 
 // A key shorter than this is treated as unset, so a placeholder like "x" in
@@ -95,23 +94,11 @@ export const PIXO_ADMIN_ROUTES: ReadonlySet<string> = new Set<string>();
 // key. Currently just the aggregate review-queue stats it renders on /queue.
 export const PIXL_DASHBOARD_ADMIN_ROUTES: ReadonlySet<string> = new Set<string>(["GET /queue"]);
 
-// Routes the Pixl MCP app may call, as "METHOD /path" (path as mounted under
-// /api/admin). Read-only and explicitly enumerated: the pixl-mcp key can never
-// reach any other admin route, including the mutating ones.
-export const MCP_ADMIN_ROUTES: ReadonlySet<string> = new Set<string>([
-  "GET /mcp/stats",
-  "GET /mcp/queue",
-  "GET /mcp/projects",
-  "GET /mcp/project",
-  "GET /mcp/player",
-]);
-
 export function adminCallers(req: Request): readonly ServiceName[] {
   const route = `${req.method.toUpperCase()} ${req.path.toLowerCase().replace(/\/+$/, "")}`;
   const callers: ServiceName[] = ["internal-dashboard"];
   if (PIXL_DASHBOARD_ADMIN_ROUTES.has(route)) callers.push("pixl-dashboard");
   if (PIXO_ADMIN_ROUTES.has(route)) callers.push("pixo");
-  if (MCP_ADMIN_ROUTES.has(route)) callers.push("pixl-mcp");
   return callers;
 }
 

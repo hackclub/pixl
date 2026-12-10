@@ -111,7 +111,6 @@ The server listens on `PORT` (default `3000`).
 | `SERVICE_KEY_PIXL_DASHBOARD` | `x-pixl-service-key` for the Pixl Dashboard backend; may only call `POST /auth/exchange` (min 32 chars) | - |
 | `SERVICE_KEY_INTERNAL_DASHBOARD` | `x-pixl-service-key` for the Internal Dashboard; may call `/api/admin/*` (min 32 chars) | - |
 | `SERVICE_KEY_PIXO` | `x-pixl-service-key` for Pixo; may call only the `/api/admin/*` routes listed in `PIXO_ADMIN_ROUTES` (currently none) | - |
-| `SERVICE_KEY_PIXL_MCP` | `x-pixl-service-key` for the Pixl MCP app; may call only the read-only `/api/admin/mcp/*` routes listed in `MCP_ADMIN_ROUTES` (min 32 chars) | - |
 | `EXTERNAL_API_KEY` | Shared key used to authenticate server-to-Pixorpheus requests | - |
 | `PIXORPHEUS_URL` | Base URL for Pixorpheus; enrolls Slack-linked players in `#pixl` after Hack Club login | - |
 | `DATABASE_URL` | Postgres connection string, used at runtime and by the Drizzle tooling | - |
@@ -165,13 +164,6 @@ The server listens on `PORT` (default `3000`).
 - Stored as `users.sessions_revoked_at`. A token is rejected when its `iat` is at or before that second, so a login in the same second as the revocation has to be repeated once. Other replicas pick it up within 10s on HTTP (cache TTL) and within 30s for sockets that are already open (sweep); new socket connections check the database directly.
 - Deploy order: apply `0181_session_revocation.sql` first (as the app role, it is idempotent and metadata-only), then deploy the server. A server running against a database without the column keeps working and simply revokes nothing.
 - Without the API, revoke by hand: `update users set sessions_revoked_at = now() where id = '<uuid>';`
-
-### MCP (read-only, non-PII)
-
-- `GET /api/admin/mcp/stats`, `/queue`, `/projects`, `/project`, `/player`
-- Header `x-pixl-service-key: <SERVICE_KEY_PIXL_MCP>`. The MCP key is refused (403) on every other admin route.
-- Five fixed, parameterized endpoints; explicit response allowlists exclude legal names, birthdays, addresses, email, phone, Slack ids, tokens and review internals. Player lookup requires an exact Slack id; there is no name search. Responses set `Cache-Control: no-store`, are rate limited, and are audited as `mcp.<tool>`.
-- Client: `apps/pixl-mcp` (local stdio, no database credentials).
 
 ### Profile
 
