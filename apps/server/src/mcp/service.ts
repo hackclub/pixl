@@ -239,10 +239,13 @@ export async function searchProjects(
       order by coalesce(p.shipped_at, p.created_at) desc
       limit $4`,
     [
-      input.query?.trim() || null,
+      input.query?.trim().slice(0, 64) || null,
       input.status ?? null,
       input.since ? `${input.since}T00:00:00.000Z` : null,
-      input.limit,
+      // Enforced here too, not only in the route schema: this module is the
+      // last line before SQL and a future caller must not be able to ask for
+      // an unbounded page.
+      Math.min(25, Math.max(1, Math.trunc(input.limit || 10))),
     ],
   );
   return rows.map((row) => toSafeProject(row));

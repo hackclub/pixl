@@ -194,6 +194,21 @@ describe("queries", () => {
     expect(rows[0]!.name).toBe("My Game");
   });
 
+  test("searchProjects clamps the row limit and query length itself", async () => {
+    let params: readonly unknown[] = [];
+    const query: McpQuery = async (_text, p = []) => {
+      params = p;
+      return [];
+    };
+
+    await searchProjects({ query: "x".repeat(200), limit: 1000 }, query);
+    expect((params[0] as string).length).toBe(64);
+    expect(params[3]).toBe(25);
+
+    await searchProjects({ limit: -5 }, query);
+    expect(params[3]).toBe(1);
+  });
+
   test("getProject returns null when no live row matches", async () => {
     expect(await getProject(999, async () => [])).toBeNull();
     const project = await getProject(42, async () => [dirtyRow]);
