@@ -188,7 +188,9 @@ describe("queries", () => {
       query,
     );
 
-    expect(captured!.params).toEqual(["game", "approved", "2026-01-01T00:00:00.000Z", 5]);
+    expect(captured!.params).toEqual(["game", "approved", "2026-01-01T00:00:00.000Z", 5, null, true]);
+    // Scope is applied in SQL, not after the fact.
+    expect(captured!.text).toContain("p.kind = $5");
     expect(rows).toHaveLength(1);
     expectNoSecrets(rows);
     expect(rows[0]!.name).toBe("My Game");

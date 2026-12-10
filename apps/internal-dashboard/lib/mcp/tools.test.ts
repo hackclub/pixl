@@ -79,12 +79,79 @@ describe("registerMcpTools", () => {
     expect([...handlers.keys()].sort()).toEqual(names(helper).sort());
   });
 
-  test("every tool is declared read-only", () => {
-    const registered: unknown[] = [];
-    const server = { registerTool: (_n: string, config: unknown) => void registered.push(config) };
+  test("only the explicitly marked tools write, only owners get them, and clients are told", () => {
+    const registered = new Map<string, { annotations: { readOnlyHint: boolean; destructiveHint: boolean } }>();
+    const server = { registerTool: (n: string, config: never) => void registered.set(n, config) };
     registerMcpTools(server as never, owner, { onCall: () => {}, query: async () => [] });
-    expect(registered.length).toBe(names(owner).length);
-    for (const c of registered) expect((c as { annotations: { readOnlyHint: boolean } }).annotations.readOnlyHint).toBe(true);
+    expect(registered.size).toBe(names(owner).length);
+    const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
+    expect(writers).toEqual(["pixels_adjust"]);
+    for (const [n, c] of registered) {
+      expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
+      expect(c.annotations.destructiveHint).toBe(writers.includes(n));
+    }
+    for (const a of [reviewer, helper, fulfiller, fraudOnly]) for (const w of writers) expect(names(a)).not.toContain(w);
+  });
+
+  test("a reviewer scoped to hardware cannot search software or later-stage projects", async () => {
+    const { server, handlers } = fakeServer();
+    const seen: unknown[][] = [];
+    registerMcpTools(server, hwReviewer, {
+      onCall: () => {},
+      query: async (_t, p) => (seen.push([...(p ?? [])]), []),
+    });
+    await handlers.get("pixl_search_projects")!({});
+    expect(seen[0]!.slice(-2)).toEqual(["hardware", false]);
+    await handlers.get("pixl_project")!({ id: 5 });
+    expect(seen[1]!.slice(1)).toEqual(["hardware", false]);
+  });
+
+  test("pixels_adjust previews first and writes nothing until confirmed", async () => {
+    const { server, handlers } = fakeServer();
+    const texts: string[] = [];
+    const query: McpQuery = async (text) => {
+      texts.push(text);
+      if (text.includes("from users")) return [{ id: "u", display_name: "Kid", pixels: 10 }];
+      if (text.includes("sum(abs(amount))")) return [{ n: 0 }];
+      if (text.includes("adjust_user_pixels")) return [{ balance: 0 }];
+      return [];
+    };
+    registerMcpTools(server, owner, { onCall: () => {}, query });
+    const id = "11111111-1111-1111-1111-111111111111";
+    const base = { userId: id, mode: "deduct", amount: 50, reason: "fraud clawback" };
+    const preview = JSON.parse((await handlers.get("pixels_adjust")!(base)).content[0]!.text);
+    expect(preview).toMatchObject({ applied: false, preview: { balance_before: 10, balance_after: 0, clamped_at_zero: true } });
+    expect(texts.some((t) => t.includes("adjust_user_pixels") || t.includes("insert"))).toBe(false);
+    const done = JSON.parse((await handlers.get("pixels_adjust")!({ ...base, confirm: true })).content[0]!.text);
+    expect(done.applied).toBe(true);
+    expect(texts.some((t) => t.includes("adjust_user_pixels"))).toBe(true);
+    expect(texts.some((t) => t.includes("insert into mod_actions"))).toBe(true);
+  });
+
+  test("pixels_adjust refuses past the daily cap", async () => {
+    const { server, handlers } = fakeServer();
+    const query: McpQuery = async (text) =>
+      text.includes("from users") ? [{ id: "u", display_name: "Kid", pixels: 999 }] : text.includes("sum(abs") ? [{ n: 4900 }] : [];
+    registerMcpTools(server, owner, { onCall: () => {}, query });
+    const res = await handlers.get("pixels_adjust")!({
+      userId: "11111111-1111-1111-1111-111111111111", mode: "grant", amount: 500, reason: "bonus round", confirm: true,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toContain("cap");
+  });
+
+  test("order_detail and player_detail never return personal columns", async () => {
+    const { server, handlers } = fakeServer();
+    const dirty = {
+      id: 1, item_name: "Hoodie", option: "M", price: 100, quantity: 1, status: "pending", buyer: "kid",
+      buyer_note: "ship to 1 Main St", address_line1: "1 Main St", real_name: "Jane Roe", email: "j@example.com", phone: "555",
+      display_name: "kid", pixels: 5, created_at: "2026-12-01T00:00:00Z",
+    };
+    registerMcpTools(server, owner, { onCall: () => {}, query: async () => [dirty] });
+    for (const [tool, args] of [["order_detail", { id: 1 }], ["player_detail", { id: "11111111-1111-1111-1111-111111111111" }], ["player_find", { q: "kid" }]] as const) {
+      const text = (await handlers.get(tool)!(args)).content[0]!.text;
+      for (const secret of ["1 Main St", "Jane Roe", "j@example.com", "555"]) expect(text).not.toContain(secret);
+    }
   });
 
   test("a hardware-only reviewer's queue summary is scoped to hardware", async () => {

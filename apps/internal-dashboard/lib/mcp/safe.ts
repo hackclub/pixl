@@ -81,6 +81,15 @@ export interface SearchProjectsInput {
   /** Inclusive lower bound on shipped_at, as YYYY-MM-DD (UTC). */
   since?: string;
   limit: number;
+  /** Restrict to one review queue's kind (a scoped reviewer). */
+  kind?: "software" | "hardware" | null;
+  /** Include fraud_review / second_review projects. Default true; staff without the fraud role pass false. */
+  laterStages?: boolean;
+}
+
+export interface ProjectScope {
+  kind?: "software" | "hardware" | null;
+  laterStages?: boolean;
 }
 
 // Strip C0/C1 control characters (including ANSI escapes) so player-authored
@@ -235,6 +244,8 @@ export async function searchProjects(
         and ($1::text is null or strpos(lower(p.name), lower($1)) > 0)
         and ($2::text is null or p.status = $2)
         and ($3::timestamptz is null or p.shipped_at >= $3)
+        and ($5::text is null or p.kind = $5)
+        and ($6::boolean or p.status not in ('fraud_review', 'second_review'))
       order by coalesce(p.shipped_at, p.created_at) desc
       limit $4`,
     [
@@ -245,6 +256,8 @@ export async function searchProjects(
       // last line before SQL and a future caller must not be able to ask for
       // an unbounded page.
       Math.min(25, Math.max(1, Math.trunc(input.limit || 10))),
+      input.kind ?? null,
+      input.laterStages ?? true,
     ],
   );
   return rows.map((row) => toSafeProject(row));
@@ -254,6 +267,7 @@ export async function searchProjects(
 export async function getProject(
   id: number,
   query: McpQuery = liveQuery,
+  scope: ProjectScope = {},
 ): Promise<SafeProject | null> {
   const rows = await query(
     `select p.id, p.name, p.status, p.project_type, p.description, p.repo_url,
@@ -265,8 +279,10 @@ export async function getProject(
         and p.archived_at is null
         and p.rejected_at is null
         and p.banned_at is null
+        and ($2::text is null or p.kind = $2)
+        and ($3::boolean or p.status not in ('fraud_review', 'second_review'))
       limit 1`,
-    [id],
+    [id, scope.kind ?? null, scope.laterStages ?? true],
   );
   const row = rows[0];
   return row ? toSafeProject(row, { includeDescription: true }) : null;

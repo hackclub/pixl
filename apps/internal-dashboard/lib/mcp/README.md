@@ -1,6 +1,6 @@
 # Staff MCP
 
-A read-only MCP endpoint at `/api/mcp` on the internal dashboard
+A role-gated MCP endpoint (reads, plus one owner-only write) at `/api/mcp` on the internal dashboard
 (`dash.pixl.hackclub.com`). Any staff role can use it from Claude Code, Claude
 Desktop or another MCP client, and sees only the tools their role allows.
 
@@ -59,6 +59,13 @@ role check on top.
 | `review_project_evidence` | reviewer | Public fields, hours, AI pre-check status, journal entries |
 | `review_my_activity` | reviewer | Your own verdict counts, 7 and 30 days |
 | `orders_queue` | fulfiller | Orders for fulfilment, no buyer identity or address |
+| `project_timeline` | reviewer | A project's events in order: ships, verdicts and notes to the maker, pixel credits, journals |
+| `order_detail` | fulfiller | One order in full except the ship-to address and the buyer's note |
+| `player_find` | owner | Players by display name or exact Slack id, with balance |
+| `player_detail` | owner | One player: projects, pixel ledger, moderation log, bans, orders |
+| `pixels_ledger` | owner | Recent pixel transactions, filterable by player |
+| `project_full` | owner | Every staff-visible project field, any status |
+| `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then `confirm: true`) |
 | `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
 | `owner_team` | owner | Who holds which staff role |
 | `owner_mcp_tokens` | owner | Active tokens: owner, name, expiry, last use |
@@ -67,7 +74,11 @@ Owners satisfy every role gate, so they get all of the above.
 
 ## Rules for adding a tool
 
-1. Read-only. No write tools, no SQL passthrough.
+1. Read-only by default. A write tool is owner-only, sets `write: true` (clients
+   then prompt), requires a reason, previews before a `confirm: true` call, is
+   capped per call and per day, and writes the same ledger and moderation-log
+   rows as the dashboard. No verdict, ban or payout-approval tools, no SQL
+   passthrough.
 2. Lowest role that needs it. Reuse the dashboard's own visibility rules
    (`canReadReviewEvidence`, `openableQueueIds`, queue scope) rather than
    re-deriving them.

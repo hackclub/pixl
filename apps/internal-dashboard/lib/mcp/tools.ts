@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { listShippedProjects } from "../db";
+import { firstPassAccess, listShippedProjects } from "../db";
 import { PRECHECK_HIDE_MS } from "../precheck";
 import { canReadReviewEvidence } from "../reviewAccess";
 import { openableQueueIds } from "../reviewAssignment";
@@ -39,8 +39,11 @@ import {
 // 3. Player-authored text is untrusted. Tool descriptions say so, and
 //    safeText() strips control and bidi characters before it leaves.
 //
-// There are no write tools: a model approving projects or paying pixels is a
-// decision this surface deliberately does not make.
+// Writes are rare, owner-only and explicit: a tool that changes anything sets
+// `write: true` (clients then prompt the person), takes a mandatory reason and
+// a `confirm` flag (the first call only previews), is capped, and leaves the
+// same ledger and moderation-log rows the dashboard action does. There is no
+// verdict, ban or payout-approval tool: those decisions stay with people.
 
 export class McpToolError extends Error {}
 
@@ -57,6 +60,8 @@ export interface McpToolDef {
   description: string;
   requirement: Requirement;
   input: z.ZodObject;
+  /** Changes data. Clients prompt before running; never set casually. */
+  write?: boolean;
   run: (access: AdminAccess, args: never, q: McpQuery) => Promise<unknown>;
   // Opaque ids only, never search text or Slack ids: it ends up in the audit log.
   auditTarget?: (args: never) => string | null;
@@ -68,6 +73,7 @@ function defineTool<S extends z.ZodObject>(def: {
   description: string;
   requirement: Requirement;
   input: S;
+  write?: boolean;
   run: (access: AdminAccess, args: z.infer<S>, q: McpQuery) => Promise<unknown>;
   auditTarget?: (args: z.infer<S>) => string | null;
 }): McpToolDef {
@@ -84,6 +90,58 @@ const slackIdSchema = z
 function scopeKind(access: AdminAccess): "software" | "hardware" | null {
   return access.reviewQueues === "both" ? null : access.reviewQueues;
 }
+
+const uuidSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  .describe("Player id (uuid), from player_find");
+
+// A live project this reviewer's scope may open. "Missing" and "not yours to
+// see" read the same, so this is no existence oracle.
+async function visibleReviewProject(
+  access: AdminAccess,
+  id: number,
+  q: McpQuery,
+  columns = "p.id, p.name, p.status, p.kind",
+): Promise<Record<string, unknown>> {
+  const rows = await q(
+    `select ${columns} from projects p
+      where p.id = $1 and p.archived_at is null and p.rejected_at is null and p.banned_at is null limit 1`,
+    [id],
+  );
+  const row = rows[0];
+  const hidden = new McpToolError("No project with that id is visible to your review scope.");
+  if (!row) throw hidden;
+  if (!canReadReviewEvidence(access, { kind: row.kind as string | null, status: String(row.status ?? "") })) {
+    throw hidden;
+  }
+  // A first-pass project reserved for another reviewer stays closed to this
+  // one, as on the review page (owners and full-queue reviewers are exempt).
+  if (row.status === "shipped" && !access.canOpenFullQueue) {
+    const gate = await firstPassAccess(Number(row.id), access.session.slackId, false);
+    if (!gate.ok) throw hidden;
+  }
+  return row;
+}
+
+// What this caller may see of a project in staff-wide tools: their review
+// queue's kind, and later stages only with the fraud role.
+function projectScope(access: AdminAccess) {
+  return { kind: scopeKind(access), laterStages: access.canFraudReview };
+}
+
+// Drops first-pass projects reserved for another reviewer, same as global search.
+async function withoutReserved<T extends { id: number; status: string }>(access: AdminAccess, rows: T[]): Promise<T[]> {
+  if (access.canOpenFullQueue) return rows;
+  const keep = await Promise.all(
+    rows.map(async (p) => p.status !== "shipped" || (await firstPassAccess(p.id, access.session.slackId, false)).ok),
+  );
+  return rows.filter((_p, i) => keep[i]);
+}
+
+const MAX_ADJUST = 1000;
+const DAILY_ADJUST_CAP = 5000;
 
 const ORDER_STATUSES = ["pending", "claimed", "ordered", "credited", "shipped", "done", "cancelled"] as const;
 
@@ -141,10 +199,13 @@ export const TOOLS: McpToolDef[] = [
         .describe("Only projects shipped on or after this UTC date (YYYY-MM-DD)"),
       limit: z.number().int().min(1).max(25).optional().describe("1-25, default 10"),
     }),
-    run: async (_a, args, q) => ({
-      projects: await searchProjects(
-        { query: args.q, status: args.status, since: args.since, limit: args.limit ?? 10 },
-        q,
+    run: async (access, args, q) => ({
+      projects: await withoutReserved(
+        access,
+        await searchProjects(
+          { query: args.q, status: args.status, since: args.since, limit: args.limit ?? 10, ...projectScope(access) },
+          q,
+        ),
       ),
     }),
   }),
@@ -160,9 +221,10 @@ export const TOOLS: McpToolDef[] = [
     requirement: "staff",
     input: z.object({ id: z.number().int().positive() }),
     auditTarget: (a) => `project:${a.id}`,
-    run: async (_a, args, q) => {
-      const project = await getProject(args.id, q);
-      if (!project) throw new McpToolError("No live project with that id.");
+    run: async (access, args, q) => {
+      const found = await getProject(args.id, q, projectScope(access));
+      const [project] = found ? await withoutReserved(access, [found]) : [];
+      if (!project) throw new McpToolError("No live project with that id is visible to you.");
       return { project };
     },
   }),
@@ -308,22 +370,14 @@ export const TOOLS: McpToolDef[] = [
     input: z.object({ id: z.number().int().positive() }),
     auditTarget: (a) => `project:${a.id}`,
     run: async (access, args, q) => {
-      const rows = await q(
-        `select p.id, p.name, p.status, p.kind, p.project_type, p.description, p.repo_url,
-                p.demo_url, p.image_url, p.hackatime_seconds, p.approved_hours, p.shipped_at,
-                p.created_at, p.ai_review_status, u.display_name as author
-           from projects p join users u on u.id = p.user_id
-          where p.id = $1 and p.archived_at is null and p.rejected_at is null and p.banned_at is null
-          limit 1`,
-        [args.id],
+      const row = await visibleReviewProject(
+        access,
+        args.id,
+        q,
+        `p.id, p.name, p.status, p.kind, p.project_type, p.description, p.repo_url,
+         p.demo_url, p.image_url, p.hackatime_seconds, p.approved_hours, p.shipped_at,
+         p.created_at, p.ai_review_status, (select u.display_name from users u where u.id = p.user_id) as author`,
       );
-      const row = rows[0];
-      // Same wording for "missing" and "not yours to see": no existence oracle.
-      const hidden = new McpToolError("No project with that id is visible to your review scope.");
-      if (!row) throw hidden;
-      if (!canReadReviewEvidence(access, { kind: row.kind as string | null, status: String(row.status ?? "") })) {
-        throw hidden;
-      }
       const journals = await q(
         `select created_at, hours, title, content from project_journals
           where project_id = $1 order by created_at desc limit 20`,
@@ -405,6 +459,361 @@ export const TOOLS: McpToolDef[] = [
           flagged: r.flagged === true,
         })),
       };
+    },
+  }),
+
+
+  // ---- reviewers: timeline ------------------------------------------------
+  defineTool({
+    name: "project_timeline",
+    title: "Project timeline",
+    description:
+      "Everything that happened to one project in order: created, shipped, each review verdict (reviewer, hours, the note written to the maker), pixel credits and debits, and journal entries (title and hours only). Only projects your review scope may open. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "reviewer",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `project:${a.id}`,
+    run: async (access, args, q) => {
+      const p = await visibleReviewProject(access, args.id, q, "p.id, p.name, p.status, p.kind, p.created_at, p.shipped_at");
+      const [audits, pixels, journals] = await Promise.all([
+        q(
+          `select created_at, reviewer, verdict, note, claimed_hours, approved_hours
+             from review_audits where project_id = $1 order by created_at limit 100`,
+          [args.id],
+        ),
+        q(
+          `select created_at, amount, reason, created_by from pixel_transactions
+            where project_id = $1 order by created_at limit 100`,
+          [args.id],
+        ),
+        q(
+          `select created_at, hours, title from project_journals
+            where project_id = $1 order by created_at limit 100`,
+          [args.id],
+        ),
+      ]);
+      const events = [
+        { at: isoOrNull(p.created_at), type: "created", detail: {} as Record<string, unknown> },
+        ...(p.shipped_at ? [{ at: isoOrNull(p.shipped_at), type: "shipped", detail: {} }] : []),
+        ...audits.map((r) => ({
+          at: isoOrNull(r.created_at),
+          type: "review",
+          detail: {
+            verdict: safeText(r.verdict, 40),
+            reviewer: safeText(r.reviewer, 80),
+            claimed_hours: finiteNumber(r.claimed_hours),
+            approved_hours: r.approved_hours === null ? null : finiteNumber(r.approved_hours),
+            note: safeText(r.note, 600),
+          },
+        })),
+        ...pixels.map((r) => ({
+          at: isoOrNull(r.created_at),
+          type: "pixels",
+          detail: { amount: finiteNumber(r.amount), reason: safeText(r.reason, 120), by: safeText(r.created_by, 120) },
+        })),
+        ...journals.map((r) => ({
+          at: isoOrNull(r.created_at),
+          type: "journal",
+          detail: { hours: finiteNumber(r.hours), title: safeText(r.title, 120) },
+        })),
+      ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      return { project: { id: finiteNumber(p.id), name: safeText(p.name, 200), status: safeText(p.status, 32) }, events };
+    },
+  }),
+
+  // ---- fulfillers ---------------------------------------------------------
+  defineTool({
+    name: "order_detail",
+    title: "Shop order detail",
+    description:
+      "One shop order in full except who it ships to: item, option, quantity, price in pixels, every pipeline stage with its time, tracking number, payment link, who claimed and fulfilled it, cost, flag and the staff note. The buyer is shown by in-game display name only; no address, phone or email, and the buyer's own note (it often holds an address) is left out. " +
+      UNTRUSTED,
+    requirement: "fulfiller",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `order:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select o.id, o.item_name, o.option, o.stock_choice, o.price, o.quantity, o.status,
+                o.created_at, o.claimed_at, o.ordered_at, o.credited_at, o.shipped_at, o.done_at,
+                o.fulfilled_at, o.fulfilled_by, o.claimed_by_slack, o.tracking, o.hcb_link,
+                o.actual_cost_usd, o.fulfillment_pixels_paid, o.flagged_at, o.flagged_by,
+                o.flag_note, o.note, u.display_name as buyer
+           from shop_orders o left join users u on u.id = o.user_id
+          where o.id = $1 limit 1`,
+        [args.id],
+      );
+      const r = rows[0];
+      if (!r) throw new McpToolError("No order with that id.");
+      return {
+        order: {
+          id: finiteNumber(r.id),
+          item: safeText(r.item_name, 120),
+          option: safeText(r.option, 120),
+          stock_choice: safeText(r.stock_choice, 120),
+          price_pixels: finiteNumber(r.price),
+          quantity: finiteNumber(r.quantity),
+          status: safeText(r.status, 16),
+          buyer_display_name: safeText(r.buyer, 80),
+          stages: {
+            placed: isoOrNull(r.created_at),
+            claimed: isoOrNull(r.claimed_at),
+            ordered: isoOrNull(r.ordered_at),
+            credited: isoOrNull(r.credited_at),
+            shipped: isoOrNull(r.shipped_at),
+            done: isoOrNull(r.done_at),
+          },
+          claimed_by: safeText(r.claimed_by_slack, 32),
+          fulfilled_by: safeText(r.fulfilled_by, 80),
+          tracking: safeText(r.tracking, 120),
+          payment_link: safeText(r.hcb_link, 300),
+          actual_cost_usd: r.actual_cost_usd === null ? null : finiteNumber(r.actual_cost_usd),
+          fulfillment_pixels_paid: finiteNumber(r.fulfillment_pixels_paid),
+          flagged: r.flagged_at ? { at: isoOrNull(r.flagged_at), by: safeText(r.flagged_by, 80), note: safeText(r.flag_note, 300) } : null,
+          staff_note: safeText(r.note, 500),
+        },
+      };
+    },
+  }),
+
+  // ---- owners: players and pixels -----------------------------------------
+  defineTool({
+    name: "player_find",
+    title: "Find players",
+    description:
+      "Find players by display-name substring or exact Slack id. Returns player id (needed by the other player and pixel tools), display name, pixel balance, join date and project count. Legal names, emails, birthdays and addresses are never returned. " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ q: z.string().trim().min(2).max(64), limit: z.number().int().min(1).max(20).optional() }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select u.id, u.display_name, u.pixels, u.created_at,
+                (select count(*) from projects p where p.user_id = u.id)::int as projects
+           from users u
+          where strpos(lower(u.display_name), lower($1)) > 0 or u.slack_id = upper($1)
+          order by u.created_at desc limit $2`,
+        [args.q, args.limit ?? 10],
+      );
+      return {
+        players: rows.map((r) => ({
+          id: String(r.id),
+          display_name: safeText(r.display_name, 80),
+          pixels: finiteNumber(r.pixels),
+          joined_at: isoOrNull(r.created_at),
+          projects: finiteNumber(r.projects),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_detail",
+    title: "Player detail",
+    description:
+      "One player in full except personal details: display name, balance, join date, every project (id, name, status, hours), the latest pixel ledger rows, moderation actions, bans and violation counts, and shop orders (item, status). No legal name, email, birthday, address or phone. " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(`select id, display_name, pixels, created_at from users where id = $1 limit 1`, [args.id]);
+      const u = rows[0];
+      if (!u) throw new McpToolError("No player with that id.");
+      const [projects, ledger, actions, bans, violations, orders] = await Promise.all([
+        q(
+          `select id, name, status, kind, hackatime_seconds, approved_hours, shipped_at,
+                  archived_at is not null as archived, banned_at is not null as banned
+             from projects where user_id = $1 order by created_at desc limit 50`,
+          [args.id],
+        ),
+        q(`select created_at, amount, reason, created_by, project_id from pixel_transactions where user_id = $1 order by created_at desc limit 30`, [args.id]),
+        q(`select created_at, action, detail, actor from mod_actions where user_id = $1 order by created_at desc limit 30`, [args.id]),
+        q(`select count(*)::int as n, count(*) filter (where lifted_at is null)::int as active from bans where user_id = $1`, [args.id]).catch(() => [{ n: null, active: null }]),
+        q(`select count(*)::int as n from violations where user_id = $1`, [args.id]),
+        q(`select id, item_name, status, created_at from shop_orders where user_id = $1 order by created_at desc limit 20`, [args.id]),
+      ]);
+      return {
+        player: {
+          id: String(u.id),
+          display_name: safeText(u.display_name, 80),
+          pixels: finiteNumber(u.pixels),
+          joined_at: isoOrNull(u.created_at),
+        },
+        projects: projects.map((p) => ({
+          id: finiteNumber(p.id),
+          name: safeText(p.name, 200),
+          status: safeText(p.status, 32),
+          kind: safeText(p.kind, 16),
+          hours: Math.round((finiteNumber(p.hackatime_seconds) / 3600) * 10) / 10,
+          approved_hours: p.status === "approved" && p.approved_hours !== null ? finiteNumber(p.approved_hours) : null,
+          shipped_at: isoOrNull(p.shipped_at),
+          archived: p.archived === true,
+          banned: p.banned === true,
+        })),
+        pixel_ledger: ledger.map((r) => ({
+          at: isoOrNull(r.created_at),
+          amount: finiteNumber(r.amount),
+          reason: safeText(r.reason, 120),
+          by: safeText(r.created_by, 160),
+          project_id: r.project_id === null ? null : finiteNumber(r.project_id),
+        })),
+        moderation: actions.map((r) => ({
+          at: isoOrNull(r.created_at),
+          action: safeText(r.action, 60),
+          detail: safeText(r.detail, 300),
+          actor: safeText(r.actor, 80),
+        })),
+        bans: { total: bans[0]?.n ?? null, active: bans[0]?.active ?? null },
+        violations: finiteNumber(violations[0]?.n),
+        orders: orders.map((o) => ({
+          id: finiteNumber(o.id),
+          item: safeText(o.item_name, 120),
+          status: safeText(o.status, 16),
+          at: isoOrNull(o.created_at),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "pixels_ledger",
+    title: "Pixel ledger",
+    description:
+      "Recent pixel transactions, newest first: amount, reason, who made the entry, project, player display name. Filter by player id or look-back window.",
+    requirement: "owner",
+    input: z.object({
+      userId: uuidSchema.optional(),
+      hours: z.number().int().min(1).max(720).optional().describe("Look back 1-720 hours, default 48"),
+      limit: z.number().int().min(1).max(100).optional().describe("1-100, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select t.created_at, t.amount, t.reason, t.created_by, t.project_id, t.user_id, u.display_name
+           from pixel_transactions t join users u on u.id = t.user_id
+          where t.created_at >= now() - ($1::int * interval '1 hour')
+            and ($2::uuid is null or t.user_id = $2::uuid)
+          order by t.created_at desc limit $3`,
+        [args.hours ?? 48, args.userId ?? null, args.limit ?? 50],
+      );
+      return {
+        transactions: rows.map((r) => ({
+          at: isoOrNull(r.created_at),
+          amount: finiteNumber(r.amount),
+          reason: safeText(r.reason, 120),
+          by: safeText(r.created_by, 160),
+          project_id: r.project_id === null ? null : finiteNumber(r.project_id),
+          player_id: String(r.user_id),
+          player: safeText(r.display_name, 80),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "project_full",
+    title: "Project, every field",
+    description:
+      "Every staff-visible field of one project, any status including archived, rejected and banned: flags and timestamps, verdict stages, assigned reviewer, AI pre-check status, repo/demo URLs, hours and its owner's player id. No review notes or AI text (use project_timeline for the notes written to the maker). " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `project:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select p.id, p.name, p.status, p.kind, p.project_type, p.description, p.repo_url, p.demo_url,
+                p.hackatime_seconds, p.approved_hours, p.shipped_at, p.created_at, p.archived_at,
+                p.rejected_at, p.banned_at, p.hold_at, p.first_pass_verdict, p.second_pass_verdict,
+                p.ai_review_status, p.assigned_reviewer_slack_id, p.assigned_at, p.user_id,
+                u.display_name as author
+           from projects p join users u on u.id = p.user_id where p.id = $1 limit 1`,
+        [args.id],
+      );
+      const r = rows[0];
+      if (!r) throw new McpToolError("No project with that id.");
+      return {
+        project: {
+          ...toSafeProject(r, { includeDescription: true }),
+          kind: safeText(r.kind, 16),
+          player_id: String(r.user_id),
+          archived_at: isoOrNull(r.archived_at),
+          rejected_at: isoOrNull(r.rejected_at),
+          banned_at: isoOrNull(r.banned_at),
+          hold_at: isoOrNull(r.hold_at),
+          first_pass_verdict: safeText(r.first_pass_verdict, 40),
+          second_pass_verdict: safeText(r.second_pass_verdict, 40),
+          ai_precheck_status: safeText(r.ai_review_status, 24),
+          assigned_reviewer: safeText(r.assigned_reviewer_slack_id, 32),
+          assigned_at: isoOrNull(r.assigned_at),
+        },
+      };
+    },
+  }),
+
+  defineTool({
+    name: "pixels_adjust",
+    title: "Grant or deduct pixels",
+    description:
+      "CHANGES DATA. Grants or deducts pixels for one player, with a mandatory reason, exactly like the dashboard's Pixels page: it writes the ledger row and a moderation-log entry and notifies the player in-game. " +
+      `At most ${MAX_ADJUST} per call and ${DAILY_ADJUST_CAP} a day per owner. The first call (confirm false, the default) only previews the balance change; repeat with confirm true to apply it. ` +
+      "Always show the person the preview and get their go-ahead before confirming. A balance never goes below zero.",
+    requirement: "owner",
+    write: true,
+    input: z.object({
+      userId: uuidSchema,
+      mode: z.enum(["grant", "deduct"]),
+      amount: z.number().int().min(1).max(MAX_ADJUST),
+      reason: z.string().trim().min(5).max(200).describe("Shown to the player; be specific and kind"),
+      confirm: z.boolean().optional().describe("false/omitted = preview only"),
+    }),
+    auditTarget: (a) => `user:${a.userId}`,
+    run: async (access, args, q) => {
+      const who = await q(`select id, display_name, pixels from users where id = $1 limit 1`, [args.userId]);
+      const u = who[0];
+      if (!u) throw new McpToolError("No player with that id.");
+      const before = finiteNumber(u.pixels);
+      const delta = args.mode === "deduct" ? -args.amount : args.amount;
+      const after = Math.max(before + delta, 0);
+      const summary = {
+        player: safeText(u.display_name, 80),
+        mode: args.mode,
+        amount: args.amount,
+        balance_before: before,
+        balance_after: after,
+        clamped_at_zero: before + delta < 0,
+        reason: args.reason,
+      };
+      if (args.confirm !== true) {
+        return { applied: false, preview: summary, next: "Repeat the call with confirm: true to apply." };
+      }
+      const slack = access.session.slackId;
+      const used = await q(
+        `select coalesce(sum(abs(amount)), 0) as n from pixel_transactions
+          where created_at >= now() - interval '24 hours'
+            and reason in ('manual_grant', 'manual_deduction')
+            and created_by like 'MCP (' || $1 || ')%'`,
+        [slack],
+      );
+      if (finiteNumber(used[0]?.n) + args.amount > DAILY_ADJUST_CAP) {
+        throw new McpToolError(`Daily MCP adjustment cap of ${DAILY_ADJUST_CAP} pixels reached. Use the dashboard for more.`);
+      }
+      const by = `MCP (${slack})`;
+      const res = await q(`select adjust_user_pixels($1::uuid, $2::numeric, $3, $4) as balance`, [
+        args.userId,
+        delta,
+        args.mode === "deduct" ? "manual_deduction" : "manual_grant",
+        `${by} , ${args.reason}`,
+      ]);
+      await q(`insert into mod_actions (user_id, action, detail, actor) values ($1::uuid, $2, $3, $4)`, [
+        args.userId,
+        args.mode === "deduct" ? "pixels_deducted" : "pixels_granted",
+        `${delta < 0 ? "-" : "+"}${args.amount} pixels , ${args.reason}`,
+        by,
+      ]);
+      const title = args.mode === "deduct" ? "Pixels deducted" : "Pixels granted";
+      const body = `${args.mode === "deduct" ? `${args.amount} pixels were removed from` : `${args.amount} pixels were added to`} your balance by the Pixl team.\n\nReason: ${args.reason}\n\nIf you think this is a mistake, contact the Pixl team.`;
+      await q(`insert into notifications (user_id, title, body) values ($1::uuid, $2, $3)`, [args.userId, title, body]).catch(() => {});
+      return { applied: true, new_balance: finiteNumber(res[0]?.balance), preview: summary };
     },
   }),
 
@@ -539,7 +948,9 @@ export function registerMcpTools(server: McpServer, access: AdminAccess, deps: R
         title: tool.title,
         description: tool.description,
         inputSchema: tool.input,
-        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        annotations: tool.write
+          ? { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
+          : { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       },
       async (args: unknown) => {
         const target = tool.auditTarget ? tool.auditTarget(args as never) : null;
