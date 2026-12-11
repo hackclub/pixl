@@ -23,6 +23,7 @@ import {
   Details,
   EmptyState,
   Field,
+  Flash,
   Input,
   Mono,
   Muted,
@@ -48,11 +49,11 @@ const usd = (cents: number) =>
 export default async function GrantExportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ scope?: string; funding?: string }>;
+  searchParams: Promise<{ scope?: string; funding?: string; error?: string }>;
 }) {
   const access = await requirePage("owner");
 
-  const { scope: rawScope, funding: rawFunding } = await searchParams;
+  const { scope: rawScope, funding: rawFunding, error } = await searchParams;
   const scope = parseGrantScope(rawScope);
   const fundingParam = typeof rawFunding === "string" ? rawFunding : "";
   const fundingFilter = parseEligibilityFilter(fundingParam);
@@ -97,6 +98,7 @@ export default async function GrantExportPage({
 
   return (
     <div className="flex flex-col gap-5">
+      <Flash error={error?.slice(0, 300)} />
       <PageHeader
         title="Grant CSV"
         description="Every grant order that still needs an HCB card grant, in the format HCB's bulk uploader accepts."
@@ -333,6 +335,8 @@ export default async function GrantExportPage({
                           <Details summary="Mark sent">
                             <form action={markGrantSent} className="fw-order-action-form">
                               <input type="hidden" name="id" value={row.orderId} />
+                              <input type="hidden" name="scope" value={scope} />
+                              <input type="hidden" name="funding" value={fundingValue} />
                               <div className="fw-order-action-fields">
                                 <Field label="HCB grant link" hint="The grant HCB created for this row">
                                   <Input

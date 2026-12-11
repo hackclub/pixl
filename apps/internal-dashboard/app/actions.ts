@@ -6418,21 +6418,25 @@ async function settleGrantForOwner(
 export const markGrantSent = guardedAction("markGrantSent", "owner", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
-  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
-  if (!grantLink || !isSafeUrl(grantLink) || !Number.isFinite(actualCostUsd) || actualCostUsd < 0) {
+  // Every refusal goes back to the grants page (same scope and funding filter)
+  // with a reason. A bare return resets the row's form with no message.
+  const funding = String(formData.get("funding") ?? "").slice(0, 40);
+  const query = new URLSearchParams({ scope: parseGrantScope(String(formData.get("scope") ?? "")) });
+  if (/^[a-z_]+$/.test(funding)) query.set("funding", funding);
+  const refuse = (message: string): never => {
     revalidatePath("/fulfillment/grants");
-    return;
-  }
+    query.set("error", message);
+    redirect(`/fulfillment/grants?${query.toString()}`);
+  };
+  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
+  if (!grantLink || !isSafeUrl(grantLink)) return refuse(`Order #${id}: paste the HCB grant link (it starts with https://).`);
+  if (actualCostUsd === null) return refuse(`Order #${id}: the amount isn't a valid dollar figure. Use digits like 100.00.`);
 
   const result = await settleGrantForOwner(access, id, grantLink, actualCostUsd, "the grant CSV");
-  if (!result.ok) {
-    if (result.reason === "This order is no longer waiting for a grant.") {
-      revalidatePath("/fulfillment/grants");
-      return;
-    }
-    throw new Error(result.reason);
-  }
+  if (!result.ok) return refuse(`Order #${id}: ${result.reason}`);
+  query.delete("error");
+  redirect(`/fulfillment/grants?${query.toString()}`);
 });
 
 // The no-OAuth import: an owner runs the official HCB CLI (`hcb grants --org
