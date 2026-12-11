@@ -5916,10 +5916,7 @@ export const claimOrder = guardedAction("claimOrder", "fulfiller", async (access
   if (!Number.isSafeInteger(id) || id <= 0) return;
   const { data: order } = await db.from("shop_orders")
     .select("user_id, item_name, status").eq("id", id).maybeSingle();
-  if (!order || order.status !== "pending") {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || order.status !== "pending") refuseOrder(id, movedOn(order, "waiting to be claimed"));
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
@@ -5930,8 +5927,7 @@ export const claimOrder = guardedAction("claimOrder", "fulfiller", async (access
   }, { ships: shipsProvider(), reserveOnly: true });
   if (outcome.kind === "refused") {
     if (outcome.code === "not_pending" || outcome.code === "not_found") {
-      revalidatePath("/fulfillment");
-      return;
+      refuseOrder(id, "Someone else claimed this order first. Reload the page to see who has it.");
     }
     throw new Error(outcome.message);
   }
@@ -5955,19 +5951,14 @@ export const unclaimOrder = guardedAction("unclaimOrder", "fulfiller", async (ac
     .select("user_id, item_name, status, claimed_by, claimed_by_slack")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status !== "claimed") {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
-  }
+  const unclaimBack = formData.get("back");
+  if (!order || order.status !== "claimed") refuseOrder(id, movedOn(order, "claimed"), unclaimBack);
   if (!access.isOwner && order.claimed_by_slack !== access.session.slackId) {
     throw new Error("Only the fulfiller who claimed this order can unclaim it.");
   }
   const released = await releaseOrderClaim(id, access.session.slackId, access.isOwner);
   if (!released) {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
+    refuseOrder(id, "The claim could not be released (the order changed while you were doing it). Reload and check its status.", unclaimBack);
   }
   await logOrderAction(
     id,
@@ -5986,14 +5977,15 @@ export const unclaimOrder = guardedAction("unclaimOrder", "fulfiller", async (ac
 export const flagOrderOverBudget = guardedAction("flagOrderOverBudget", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   const note = String(formData.get("flagNote") ?? "").trim().slice(0, 300);
-  if (!id || !note) return;
+  if (!id) return;
+  if (!note) refuseOrder(id, "Say what's the cheapest you found, and where, so an owner can decide.");
   // Only the fulfiller working this order (or an owner) may park it.
   const { data: current } = await db
     .from("shop_orders")
     .select("claimed_by_slack")
     .eq("id", id)
     .maybeSingle();
-  if (!current) return;
+  if (!current) refuseOrder(id, "This order no longer exists.");
   if (!canFlagOrder({ claimed_by_slack: current.claimed_by_slack as string | null }, access)) {
     throw new Error("Only the fulfiller who claimed this order can flag it.");
   }
@@ -6009,7 +6001,7 @@ export const flagOrderOverBudget = guardedAction("flagOrderOverBudget", "fulfill
   if (!access.isOwner) update = update.eq("claimed_by_slack", access.session.slackId);
   const { data: changed, error } = await update.select("id").maybeSingle();
   if (error) throw new Error(error.message);
-  if (!changed) { revalidatePath("/fulfillment"); return; }
+  if (!changed) refuseOrder(id, "This order can't be flagged any more (it is finished, cancelled or claimed by someone else). Reload the page.");
   await logOrderAction(id, "order_flagged", `over budget: ${note}`, actorName(access));
   revalidatePath("/fulfillment");
 });
@@ -6032,6 +6024,24 @@ export const clearOrderFlag = guardedAction("clearOrderFlag", "owner", async (ac
 // stage where someone else owns it would step on their queue.
 function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
   return claimedSlack === access.session.slackId;
+}
+
+// Sends an order action's refusal back to the page with a reason. A bare
+// return resets the form and leaves the order unchanged with nothing on screen
+// saying why. `back` is a same-app path (a hidden form field from a page other
+// than the order page); anything else falls back to the order itself.
+function refuseOrder(id: number, message: string, back?: unknown): never {
+  revalidatePath("/fulfillment");
+  revalidatePath("/fulfillment/grants");
+  const target = safeRedirectPath(back, `/fulfillment?order=${id}`);
+  redirect(`${target}${target.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
+}
+
+// What an order's status means in a "this order moved on" refusal.
+function movedOn(order: { status?: unknown } | null, wanted: string): string {
+  return order
+    ? `This order is ${String(order.status)}, not ${wanted}. Reload the page to see its current state.`
+    : "This order no longer exists.";
 }
 
 // The buyer's Slack id, for the self-dealing checks (isOwnOrder).
@@ -6643,8 +6653,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
     .eq("id", id)
     .maybeSingle();
   if (!order || (order.status !== "pending" && order.status !== "claimed")) {
-    revalidatePath("/fulfillment");
-    return;
+    refuseOrder(id, movedOn(order, "pending or claimed") + " Only an order nothing has been bought for can be converted.");
   }
   if (order.status === "claimed" && !access.isOwner && !ownsOrder(access, order.claimed_by_slack as string)) {
     throw new Error("Only the fulfiller who claimed this order can convert it.");
@@ -6652,10 +6661,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
-  if (await orderIsGrant(order)) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (await orderIsGrant(order)) refuseOrder(id, "This order already uses the grant flow.");
   const { data: changed, error } = await db
     .from("shop_orders")
     .update({ is_grant: true, item_flow: false })
@@ -6665,7 +6671,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
     .select("id")
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (!changed) { revalidatePath("/fulfillment"); return; }
+  if (!changed) refuseOrder(id, "The order changed while converting it. Reload the page and check its status.");
   await logOrderAction(id, "order_converted_to_grant", "now uses the grant flow", actorName(access), order);
   revalidatePath("/fulfillment");
 });
@@ -6682,30 +6688,21 @@ export const updateOrderFulfillmentInfo = guardedAction("updateOrderFulfillmentI
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const hcbLink = String(formData.get("hcbLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
   const tracking = String(formData.get("tracking") ?? "").trim().slice(0, 120);
   // Same optional item-source-url handling as fulfillOrder above - this
   // is the escape hatch for fixing/updating it after the fact too.
   const sourceUrl = String(formData.get("sourceUrl") ?? "").trim().slice(0, 500);
-  if (
-    !hcbLink ||
-    !isSafeUrl(hcbLink) ||
-    !Number.isFinite(actualCostUsd) ||
-    actualCostUsd < 0 ||
-    (sourceUrl && !isSafeUrl(sourceUrl))
-  ) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!hcbLink || !isSafeUrl(hcbLink)) refuseOrder(id, "Paste the HCB link (it starts with https://).");
+  if (actualCostUsd === null) refuseOrder(id, "The actual cost isn't a valid dollar figure. Use digits like 100.00.");
+  if (sourceUrl && !isSafeUrl(sourceUrl)) refuseOrder(id, "The \"Bought from\" link must start with https://.");
   const { data: order } = await db
     .from("shop_orders")
     .select("hcb_link, actual_cost_usd, tracking, status, item_id")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status === "pending") {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order) refuseOrder(id, "This order no longer exists.");
+  if (order.status === "pending") refuseOrder(id, "This order hasn't been claimed yet, so there is no fulfillment info to correct.");
   const { error } = await db
     .from("shop_orders")
     .update({ hcb_link: hcbLink, actual_cost_usd: actualCostUsd, tracking })
@@ -6737,7 +6734,7 @@ export const reassignOrder = guardedAction("reassignOrder", "owner", async (acce
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const { data: target } = await db.from("shop_orders").select("user_id").eq("id", id).maybeSingle();
-  if (!target) return;
+  if (!target) refuseOrder(id, "This order no longer exists.");
   if (isOwnOrder({ player_slack: await buyerSlackFor(target.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't take over your own shop order.");
   }
@@ -6769,10 +6766,7 @@ export const cancelOrder = guardedAction("cancelOrder", "owner", async (access, 
   // which only the dashboard calls: the player's cancel route keeps using the
   // pending-only cancel_shop_order. Shipped and done orders are not cancellable.
   const cancellable = order?.status === "pending" || order?.status === "claimed" || order?.status === "ordered" || order?.status === "credited";
-  if (!order || !cancellable) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || !cancellable) refuseOrder(id, movedOn(order, "cancellable") + " Fulfilled orders can't be cancelled; use Unfulfill instead.");
   const { data: refunded, error } = await db.rpc(
     order.status === "pending" ? "cancel_shop_order" : "cancel_claimed_shop_order",
     { p_order_id: id, p_by: actorName(access) },
@@ -6809,25 +6803,16 @@ export const unfulfillOrder = guardedAction("unfulfillOrder", "owner", async (ac
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
   const flowValue = String(formData.get("flow") ?? "");
   const flow = flowValue === "grant" || flowValue === "item" ? flowValue : null;
-  if (!Number.isSafeInteger(id) || id <= 0 || !reason) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  if (!reason) refuseOrder(id, "Say why this order is being unfulfilled; it's shown in the order history.");
   const { data: order } = await db
     .from("shop_orders")
     .select("user_id, item_name, status")
     .eq("id", id)
     .maybeSingle();
-  if (!order || (order.status !== "done" && order.status !== "shipped")) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || (order.status !== "done" && order.status !== "shipped")) refuseOrder(id, movedOn(order, "fulfilled"));
   const result = await unfulfillOrderInDb(id, reason, actorName(access), access.session.slackId, { flow });
-  if (!result) {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
-  }
+  if (!result) refuseOrder(id, "The order could not be reopened (it changed while you were doing it). Reload and check its status.");
   if ((await refreshCommitmentAmount(id, { ships: shipsProvider() })) === "failed") {
     await logOrderAction(id, "ledger_refresh_failed", "funding ledger amount could not be updated", actorName(access));
   }

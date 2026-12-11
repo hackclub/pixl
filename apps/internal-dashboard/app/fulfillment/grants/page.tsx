@@ -315,6 +315,11 @@ export default async function GrantExportPage({
                           {row.status === "claimed" && (
                             <form action={unclaimOrder}>
                               <input type="hidden" name="id" value={row.orderId} />
+                              <input
+                                type="hidden"
+                                name="back"
+                                value={`/fulfillment/grants?scope=${scope}${fundingValue !== "all" ? `&funding=${encodeURIComponent(fundingValue)}` : ""}`}
+                              />
                               <ActionButton
                                 variant="outline"
                                 size="sm"
