@@ -120,3 +120,20 @@ export function refusalReason(e: unknown): string | null {
   const v = (e as Record<symbol, unknown>)[REFUSAL];
   return typeof v === "string" ? v : null;
 }
+
+// Same idea for a redirect that reports something breaking (a save failed, an
+// upstream was down): guardedAction records it as "error" instead of "ok".
+const FAILURE = Symbol.for("pixl.actionFailure");
+
+export function markFailure<T>(e: T, reason: string): T {
+  if (typeof e === "object" && e !== null) {
+    Object.defineProperty(e, FAILURE, { value: reason.slice(0, 200), configurable: true });
+  }
+  return e;
+}
+
+export function failureReason(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return null;
+  const v = (e as Record<symbol, unknown>)[FAILURE];
+  return typeof v === "string" ? v : null;
+}
