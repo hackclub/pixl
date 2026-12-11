@@ -56,6 +56,17 @@ async function postOpenRouter(
     console.warn("[openrouter] rate limited (429) - staying silent");
     throw new AIError("rate limited", RATE_LIMITED);
   }
+  if (res.status === 401 || res.status === 403) {
+    // A rejected key is not transient: every call will fail until someone
+    // rotates OPENROUTER_API_KEY. Treat it like running out of credits (a
+    // hard stop for callers) and log it unmistakably instead of retrying
+    // silently as if it were a network blip.
+    console.error(
+      `[openrouter] AUTH FAILED (${res.status}) - OPENROUTER_API_KEY is invalid or revoked, rotate it:`,
+      detail.slice(0, 200),
+    );
+    throw new AIError("auth failed", NO_CREDITS);
+  }
   if (res.status === 402) {
     console.error("[openrouter] no credits (402)");
     throw new AIError("no credits", NO_CREDITS);
