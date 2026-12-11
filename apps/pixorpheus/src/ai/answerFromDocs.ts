@@ -136,6 +136,11 @@ export async function answerQuestion(rawQuestion: string): Promise<DocsAnswer | 
     return null;
   }
 
+  // Temporary diagnostic: a reply this short can't be a real answer, and it
+  // is too short to carry meaningful user text, so it is safe to log verbatim.
+  // Remove once the short-reply cause is understood.
+  if (content.length < 40) console.log("[answerFromDocs] short model reply:", JSON.stringify(content));
+
   if (!content || content.toUpperCase().includes(NO_ANSWER)) return null;
   content = sanitizeAIOutput(content);
   if (!content) return null;
