@@ -6096,36 +6096,41 @@ async function orderIsGrant(order: { item_id?: number | null; is_grant?: boolean
 export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
+  // Every refusal goes back to the order with a reason. A bare return resets
+  // the form and leaves the order Claimed with nothing on screen saying why.
+  const back = `/fulfillment?mine=1&order=${id}`;
+  const refuse = (message: string): never => {
+    revalidatePath("/fulfillment");
+    redirect(`${back}&error=${encodeURIComponent(message)}`);
+  };
   // The transaction or grant this order was actually paid from - required so
   // every fulfilled order has a paper trail back to real HCB spend.
   const hcbLink = String(formData.get("hcbLink") ?? "").trim().slice(0, 300);
   // What it actually cost, in real dollars - not just the pixel price / budget.
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
   // Optional: where this was actually bought from. Kept on the item itself so
   // the next fulfiller sourcing the same item/region sees a known-working link.
   const sourceUrl = String(formData.get("sourceUrl") ?? "").trim().slice(0, 500);
   // Optional: shipping is not a separate stage. If there is delivery info,
   // record and DM it; grants, software and hand-delivered items simply have none.
   const tracking = String(formData.get("tracking") ?? "").trim().slice(0, 120);
-  if (
-    !hcbLink ||
-    !isSafeUrl(hcbLink) ||
-    !Number.isFinite(actualCostUsd) ||
-    actualCostUsd < 0 ||
-    (sourceUrl && !isSafeUrl(sourceUrl))
-  ) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  const { data: order } = await db
+  if (!hcbLink || !isSafeUrl(hcbLink)) return refuse("Paste the HCB link (it starts with https://).");
+  if (actualCostUsd === null) return refuse("The actual cost isn't a valid dollar figure. Use digits like 100.00.");
+  if (sourceUrl && !isSafeUrl(sourceUrl)) return refuse("The \"Bought from\" link must start with https://.");
+  const { data: order, error: orderErr } = await db
     .from("shop_orders")
     .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
-  const open = order?.status === "claimed" || order?.status === "ordered" || order?.status === "credited";
-  if (!order || !open || !ownsOrder(access, order.claimed_by_slack as string)) {
-    revalidatePath("/fulfillment");
-    return;
+  if (orderErr) {
+    console.error("fulfillOrder (load order)", orderErr.message);
+    return refuse("Couldn't load this order. Reload the page and try again.");
+  }
+  if (!order) return refuse("This order no longer exists.");
+  const open = order.status === "claimed" || order.status === "ordered" || order.status === "credited";
+  if (!open) return refuse(`This order is ${order.status}, so there is nothing to fulfill. Reload the page.`);
+  if (!ownsOrder(access, order.claimed_by_slack as string)) {
+    return refuse("This order is claimed by someone else. Reassign it to yourself first.");
   }
   // A claimed grant has its own one-step form (send the HCB invite); a direct
   // post must not silently treat it as an item purchase.
@@ -6146,7 +6151,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
     undefined,
     access.isOwner,
   );
-  if (!settled) { revalidatePath("/fulfillment"); return; }
+  if (!settled) return refuse("The order could not be recorded (it changed while you were saving). Reload and check its status.");
   if ((await refreshCommitmentAmount(id, { ships: shipsProvider() })) === "failed") {
     await logOrderAction(id, "ledger_refresh_failed", "funding ledger amount could not be updated", actorName(access));
   }
@@ -6198,6 +6203,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
     console.error("fulfillOrder (fulfillment payout DM)", err instanceof Error ? err.message : err);
   }
   revalidatePath("/fulfillment");
+  redirect(back);
 });
 
 interface GrantOrderForSettlement {
