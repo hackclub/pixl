@@ -1,8 +1,6 @@
 import type { WebClient } from "@slack/web-api";
 import { db } from "../db/client.js";
 import { aiPost } from "../ai/client.js";
-import { answerQuestion } from "../ai/answerFromDocs.js";
-import { DOCS_LINKS } from "../ai/docs.js";
 import { checkAiRateLimit } from "../ai/rateLimit.js";
 import { app } from "../slack/app.js";
 import { normalizeTicket } from "./repo.js";
@@ -336,40 +334,11 @@ export async function handleNewQuestion(event: PendingTicketEvent, client: WebCl
 
   pendingTickets.set(event.ts, { event, timer });
 
-  // Docs-aware follow-up: a SEPARATE message from pixo, posted after the classic
-  // "someone will help you soon" reply above. If the docs answer the question,
-  // pixo posts that answer; otherwise it falls back to surfacing a similar
-  // previously-resolved ticket, and a human helper picks it up either way.
-  try {
-    const ans = checkAiRateLimit(event.user) ? await answerQuestion(event.text || "") : null;
-    if (ans) {
-      await client.chat.postMessage({
-        channel: event.channel,
-        thread_ts: event.ts,
-        text: ans.answer,
-        unfurl_links: false,
-        unfurl_media: false,
-        blocks: [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `${ans.answer}\n\n_straight from the <${DOCS_LINKS.docs}|docs> - if that doesn't cover it, a helper will still follow up :hii:_`,
-            },
-          },
-        ],
-      });
-    } else {
-      await client.chat.postMessage({
-        channel: event.channel,
-        thread_ts: event.ts,
-        text: "the docs don't cover this one - just wait for a helper to respond to this one :D",
-      });
-      checkFAQAndSimilar(event, client).catch(() => {});
-    }
-  } catch (e) {
-    /* the classic reply already went out; nothing more to say on failure */
-  }
+  // Surfaces a similar previously-resolved ticket if there is one, after the
+  // classic "someone will help you soon" reply above. Used to try answering
+  // from the docs first (see answerFromDocs.ts), removed at the user's
+  // request, pixo no longer auto-answers in #pixl-help.
+  checkFAQAndSimilar(event, client).catch(() => {});
 }
 
 export async function handleMessageInThread(event: PendingTicketEvent & { thread_ts?: string }, client: WebClient): Promise<void> {
