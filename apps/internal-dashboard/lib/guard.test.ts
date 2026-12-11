@@ -15,7 +15,7 @@ import {
   satisfies,
   type RoleInputs,
 } from "./roles";
-import { clientIp, errorCode, fieldNamesFromArgs, isNavigationSignal, targetFromArgs } from "./auditTarget";
+import { clientIp, errorCode, fieldNamesFromArgs, isNavigationSignal, markRefusal, refusalReason, targetFromArgs } from "./auditTarget";
 
 const session = (slackId: string) => ({ slackId, name: slackId, exp: 0 });
 const inputs = (over: Partial<RoleInputs> = {}): RoleInputs => ({
@@ -236,4 +236,19 @@ describe("every server action is guarded", () => {
       for (const m of consts) expect(`${m[1]}: ${m[2]}`).toBe(`${m[1]}: guardedAction`);
     });
   }
+});
+
+describe("refusal tagging", () => {
+  test("a tagged error reports its reason, an untagged one does not", () => {
+    const e = new Error("NEXT_REDIRECT");
+    expect(refusalReason(e)).toBeNull();
+    expect(markRefusal(e, "Order #1: nope")).toBe(e);
+    expect(refusalReason(e)).toBe("Order #1: nope");
+  });
+  test("non-objects are ignored and long reasons are capped", () => {
+    expect(markRefusal("x", "y")).toBe("x");
+    expect(refusalReason("x")).toBeNull();
+    const e = markRefusal(new Error("r"), "a".repeat(500));
+    expect(refusalReason(e)!.length).toBe(200);
+  });
 });

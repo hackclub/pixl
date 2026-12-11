@@ -120,6 +120,7 @@ import {
 } from "@/lib/reviewAccess";
 import { vaultDeleteFailure } from "@/lib/vaultDelete";
 import { safeRedirectPath, isSafeUrl } from "@/lib/safeUrl";
+import { markRefusal } from "@/lib/auditTarget";
 import { transferPixels } from "@/lib/pixelTransfer";
 import {
   guardedAction,
@@ -6026,6 +6027,17 @@ function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
   return claimedSlack === access.session.slackId;
 }
 
+// redirect() for a refused action: same navigation, but guardedAction audits
+// it as "denied" (with the reason) instead of "ok".
+function refusedRedirect(url: string, reason: string): never {
+  try {
+    redirect(url);
+  } catch (e) {
+    throw markRefusal(e, reason);
+  }
+  throw new Error("unreachable");
+}
+
 // Sends an order action's refusal back to the page with a reason. A bare
 // return resets the form and leaves the order unchanged with nothing on screen
 // saying why. `back` is a same-app path (a hidden form field from a page other
@@ -6034,7 +6046,7 @@ function refuseOrder(id: number, message: string, back?: unknown): never {
   revalidatePath("/fulfillment");
   revalidatePath("/fulfillment/grants");
   const target = safeRedirectPath(back, `/fulfillment?order=${id}`);
-  redirect(`${target}${target.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
+  refusedRedirect(`${target}${target.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`, message);
 }
 
 // What an order's status means in a "this order moved on" refusal.
@@ -6111,7 +6123,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
   const back = `/fulfillment?mine=1&order=${id}`;
   const refuse = (message: string): never => {
     revalidatePath("/fulfillment");
-    redirect(`${back}&error=${encodeURIComponent(message)}`);
+    refusedRedirect(`${back}&error=${encodeURIComponent(message)}`, message);
   };
   // The transaction or grant this order was actually paid from - required so
   // every fulfilled order has a paper trail back to real HCB spend.
@@ -6297,7 +6309,7 @@ export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, 
   const back = `/fulfillment?mine=1&order=${id}`;
   const refuse = (message: string): never => {
     revalidatePath("/fulfillment");
-    redirect(`${back}&error=${encodeURIComponent(message)}`);
+    refusedRedirect(`${back}&error=${encodeURIComponent(message)}`, message);
   };
   const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
   const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
@@ -6459,7 +6471,7 @@ export const markGrantSent = guardedAction("markGrantSent", "owner", async (acce
   const refuse = (message: string): never => {
     revalidatePath("/fulfillment/grants");
     query.set("error", message);
-    redirect(`/fulfillment/grants?${query.toString()}`);
+    refusedRedirect(`/fulfillment/grants?${query.toString()}`, message);
   };
   const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
   const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
