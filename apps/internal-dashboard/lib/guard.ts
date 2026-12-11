@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "./session";
 import { getAccessFacts } from "./db";
 import { audit } from "./audit";
-import { errorCode, fieldNamesFromArgs, isNavigationSignal, targetFromArgs } from "./auditTarget";
+import { errorCode, fieldNamesFromArgs, isNavigationSignal, refusalReason, targetFromArgs } from "./auditTarget";
 import { csrfRejection, type CsrfOptions } from "./requestGuards";
 import {
   describeRequirement,
@@ -133,13 +133,16 @@ export function guardedAction<A extends unknown[], R>(
       await audit({ action: name, result: "ok", slackId, target, meta: { fields } });
       return out;
     } catch (e) {
-      const ok = isNavigationSignal(e);
+      // A refusal redirect (see refusedRedirect) is a navigation signal too,
+      // but nothing was done: audit it as denied, with the reason.
+      const refused = refusalReason(e);
+      const ok = refused === null && isNavigationSignal(e);
       await audit({
         action: name,
-        result: ok ? "ok" : "error",
+        result: refused !== null ? "denied" : ok ? "ok" : "error",
         slackId,
         target,
-        meta: ok ? { fields } : { fields, error: errorCode(e) },
+        meta: refused !== null ? { fields, refused } : ok ? { fields } : { fields, error: errorCode(e) },
       });
       throw e;
     }

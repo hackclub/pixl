@@ -72,6 +72,7 @@ import {
   ensureJournalShareToken,
   listUsedHcbGrantLinks,
 } from "@/lib/db";
+import { parseUsdAmount } from "@/lib/usdAmount";
 import { loadGrantExport, parseGrantScope } from "@/lib/grantExportData";
 import type { GrantExportRow } from "@/lib/grantExport";
 import {
@@ -119,6 +120,7 @@ import {
 } from "@/lib/reviewAccess";
 import { vaultDeleteFailure } from "@/lib/vaultDelete";
 import { safeRedirectPath, isSafeUrl } from "@/lib/safeUrl";
+import { markRefusal } from "@/lib/auditTarget";
 import { transferPixels } from "@/lib/pixelTransfer";
 import {
   guardedAction,
@@ -255,7 +257,7 @@ async function isProjectOwner(access: AdminAccess, ownerUserId: string): Promise
 }
 
 function denyProjectAction(back: string | null, message: string): never {
-  if (back) redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
+  if (back) refusedRedirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
   throw new Error(message);
 }
 
@@ -1108,13 +1110,13 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   // Queue scope (hardware-only / software-only reviewers), enforced here and
   // not only on the page.
   if (!queueAllows(access.reviewQueues, (current as { kind?: string | null }).kind ?? null))
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in your review queue.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in your review queue.")}`);
   // First pass: a project reserved for another reviewer can't be acted on
   // (owners exempt). The queue greys it out, this keeps a hand-made form post
   // from getting around it.
   if (stage === "shipped") {
     const gate = await firstPassAccess(projectId, access.session.slackId, access.canOpenFullQueue);
-    if (!gate.ok) redirect(`${back}?error=${encodeURIComponent(gate.message)}`);
+    if (!gate.ok) refusedRedirect(`${back}?error=${encodeURIComponent(gate.message)}`);
   }
   const own = await isOwnProject(access, current.user_id, projectId);
   const owner = await isProjectOwner(access, current.user_id);
@@ -1127,20 +1129,20 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     collaborator &&
     !(await hasSelfReviewException(access.session.slackId))
   )
-    redirect(`${back}?error=${encodeURIComponent("You can't first-pass your own project , another reviewer has to take it.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't first-pass your own project , another reviewer has to take it.")}`);
   if (stage === "second_review" && collaborator)
-    redirect(`${back}?error=${encodeURIComponent("You can't give the final verdict on a project you collaborate on.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't give the final verdict on a project you collaborate on.")}`);
   if (stage !== "shipped" && stage !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting review anymore.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting review anymore.")}`);
   // A ban leaves the status where it was (only banned_at is set), so without
   // this a banned project could be opened again and banned again, paying the
   // reviewer every time.
   if (current.banned_at)
-    redirect(`${back}?error=${encodeURIComponent("This project is already banned.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project is already banned.")}`);
   // The UI only mounts a form after an explicit claim, but enforce the same
   // rule at the action boundary so stale tabs/manual requests cannot bypass it.
   if (activeReviewClaim(current, Date.now(), REVIEW_LOCK_MS) !== access.session.slackId)
-    redirect(`${back}?error=${encodeURIComponent("Start reviewing first, or reclaim this project if your lock expired.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Start reviewing first, or reclaim this project if your lock expired.")}`);
   // A first-pass reviewer proposing a ban is a separate, older flow the fraud
   // triage redesign doesn't touch - it skips fraud triage entirely and goes
   // straight to a different canSecondPass reviewer confirming or overturning
@@ -1158,7 +1160,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
       proposedBy: String(current.first_pass_by ?? ""),
       actor: by,
     });
-    if (decision.kind === "deny") redirect(`${back}?error=${encodeURIComponent(decision.reason)}`);
+    if (decision.kind === "deny") refusedRedirect(`${back}?error=${encodeURIComponent(decision.reason)}`);
     rerouteToPipeline = decision.kind === "reroute_to_pipeline";
   } else if (stage === "second_review") {
     // A real approve/needs_changes/ban verdict at second_review is now the
@@ -1166,12 +1168,12 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     // triaged the project "not fraud" (Robert's fraud review), and only an owner
     // or a final reviewer (second_pass) gives it.
     if (current.second_pass_verdict !== "not_fraud")
-      redirect(`${back}?error=${encodeURIComponent("This still needs a fraud triage (Fraud / Not fraud) before a final verdict.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("This still needs a fraud triage (Fraud / Not fraud) before a final verdict.")}`);
     if (!access.isOwner && !access.canSecondPass)
-      redirect(`${back}?error=${encodeURIComponent("Only an owner or a final reviewer gives the final verdict, in Spot check.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Only an owner or a final reviewer gives the final verdict, in Spot check.")}`);
   }
   if (!note)
-    redirect(`${back}?error=${encodeURIComponent("Feedback is required for every verdict.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Feedback is required for every verdict.")}`);
 
   const claimedHours = await claimedHoursFor(projectId);
   const loggedHours = await claimedHoursFor(projectId, { raw: true });
@@ -1180,7 +1182,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   if (hoursRaw !== "") {
     const n = Number(hoursRaw);
     if (!Number.isFinite(n) || n < 0)
-      redirect(`${back}?error=${encodeURIComponent("Credited hours must be a number of 0 or more.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Credited hours must be a number of 0 or more.")}`);
     approvedHours = Math.min(Math.round(n * 10) / 10, claimedHours);
   }
 
@@ -1192,7 +1194,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   if (tierRaw !== "") {
     const t = Number(tierRaw);
     if (!Number.isInteger(t) || t < 1 || t > 4)
-      redirect(`${back}?error=${encodeURIComponent("Tier must be between 1 and 4.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Tier must be between 1 and 4.")}`);
     const { data: cur } = await db
       .from("projects")
       .select("user_id, level, status, is_update")
@@ -1200,9 +1202,9 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
       .maybeSingle();
     if (cur && Number(cur.level) !== t) {
       if (mustPreserveApprovedProjectTerms(cur.status, cur.is_update))
-        redirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
+        refusedRedirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
       if (await isOwnProject(access, cur.user_id as string, projectId))
-        redirect(
+        refusedRedirect(
           `${back}?error=${encodeURIComponent("You can't change the tier of your own project.")}`,
         );
       const { data: graded, error: gradeError } = await db
@@ -1214,7 +1216,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
         .select("id")
         .maybeSingle();
       if (gradeError || !graded)
-        redirect(`${back}?error=${encodeURIComponent("Project review state changed. Please reopen the review.")}`);
+        refusedRedirect(`${back}?error=${encodeURIComponent("Project review state changed. Please reopen the review.")}`);
       await logModAction(
         cur.user_id as string,
         "project_level_changed",
@@ -1234,7 +1236,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   const auditSectionsRequired = verdict === "approved";
   const technicalFeatures = String(formData.get("technicalFeatures") ?? "").trim();
   if (auditSectionsRequired && technicalFeatures.length < TECHNICAL_FEATURES_MIN)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent(`Describe concrete technical features you checked (min ${TECHNICAL_FEATURES_MIN} characters).`)}`,
     );
   // Hours are only ever actually credited on an approve - needs_changes and
@@ -1244,15 +1246,15 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   const deflated = verdict === "approved" && approvedHours != null && approvedHours < claimedHours;
   const deflationReason = String(formData.get("deflationReason") ?? "").trim();
   if (deflated && !deflationReason)
-    redirect(`${back}?error=${encodeURIComponent("Explain why the credited hours were lowered.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Explain why the credited hours were lowered.")}`);
   const ageJustification = String(formData.get("ageJustification") ?? "").trim();
   if (verdict === "approved" && ageFlag && !ageJustification)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("This submitter turns 19 between shipping and review , document that before deciding.")}`,
     );
   const notes = String(formData.get("notes") ?? "").trim();
   if (auditSectionsRequired && !notes)
-    redirect(`${back}?error=${encodeURIComponent("Additional notes are required.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Additional notes are required.")}`);
   formData.set(
     "auditNote",
     buildAuditNote({
@@ -1296,7 +1298,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     const skipRobertForHardware = proposedKey === "approved" && (current as { kind?: string | null }).kind === "hardware";
     if (verdict === "approved") {
       const blackoutError = await applyBlackoutDecision({ projectId, formData, by, stage: "first_pass" });
-      if (blackoutError) redirect(`${back}?error=${encodeURIComponent(blackoutError)}`);
+      if (blackoutError) refusedRedirect(`${back}?error=${encodeURIComponent(blackoutError)}`);
     }
     const { data: project, error } = await db
       .from("projects")
@@ -1595,7 +1597,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   }
 
   const finalBlackoutError = await applyBlackoutDecision({ projectId, formData, by, stage: "final" });
-  if (finalBlackoutError) redirect(`${back}?error=${encodeURIComponent(finalBlackoutError)}`);
+  if (finalBlackoutError) refusedRedirect(`${back}?error=${encodeURIComponent(finalBlackoutError)}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -1978,9 +1980,9 @@ export const setProjectLevel = guardedAction("setProjectLevel", "reviewer", asyn
   if (!current) return;
   await authorizeProjectAction(access, projectId, back, { allowOwn: true });
   if (mustPreserveApprovedProjectTerms(current.status, current.is_update))
-    redirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
   if (await isOwnProject(access, current.user_id, projectId))
-    redirect(`${back}?error=${encodeURIComponent("You can't change the level of a project you own or collaborate on.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't change the level of a project you own or collaborate on.")}`);
   if (Number(current.level) === level) {
     revalidatePath(back);
     redirect(back);
@@ -2019,7 +2021,7 @@ export const updateFundingAmount = guardedAction("updateFundingAmount", "reviewe
   if (!projectId) return;
   const raw = String(formData.get("fundingUsd") ?? "").trim();
   const amount = Math.min(Math.max(Number(raw) || 0, 0), 100000);
-  if (!Number.isFinite(amount)) redirect(`${back}?error=${encodeURIComponent("Funding amount must be a number.")}`);
+  if (!Number.isFinite(amount)) refusedRedirect(`${back}?error=${encodeURIComponent("Funding amount must be a number.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't change the funding of a project you own or collaborate on.",
   });
@@ -2031,7 +2033,7 @@ export const updateFundingAmount = guardedAction("updateFundingAmount", "reviewe
     .single();
   if (!current) return;
   if (!current.needs_funding)
-    redirect(`${back}?error=${encodeURIComponent("This project didn't request hardware funding.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project didn't request hardware funding.")}`);
 
   const { error } = await db.from("projects").update({ funding_usd: amount }).eq("id", projectId);
   if (error) {
@@ -2237,7 +2239,7 @@ export const submitHardwareToRobert = guardedAction("submitHardwareToRobert", "r
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can submit a project to Robert.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can submit a project to Robert.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't submit a project you own or collaborate on.",
   });
@@ -2261,7 +2263,7 @@ export const submitHardwareToRobert = guardedAction("submitHardwareToRobert", "r
     .maybeSingle();
   if (error) console.error("submitHardwareToRobert failed", projectId, error.message);
   if (!project)
-    redirect(`${back}?error=${encodeURIComponent("This project can't be sent to Robert (not a hardware project in Spot check, or already submitted).")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project can't be sent to Robert (not a hardware project in Spot check, or already submitted).")}`);
 
   await submitToRobert(projectId);
   const { data: after } = await db
@@ -2302,7 +2304,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can send a project back to Robert.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can send a project back to Robert.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't send a project you own or collaborate on back to Robert.",
   });
@@ -2315,7 +2317,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
     .is("banned_at", null)
     .maybeSingle();
   if (!old || old.second_pass_verdict !== "not_fraud")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in Spot check with a Robert review to replace.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in Spot check with a Robert review to replace.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2341,7 +2343,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
     .select("id, name, user_id")
     .maybeSingle();
   if (error) console.error("resendToRobert failed", projectId, error.message);
-  if (!project) redirect(`${back}?error=${encodeURIComponent("This project moved on, try again from its page.")}`);
+  if (!project) refusedRedirect(`${back}?error=${encodeURIComponent("This project moved on, try again from its page.")}`);
 
   await submitToRobert(projectId);
   const { data: after } = await db
@@ -2365,7 +2367,7 @@ export const skipRobertPass = guardedAction("skipRobertPass", "reviewer", async 
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can skip Robert's review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can skip Robert's review.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't skip Robert's review on a project you own or collaborate on.",
   });
@@ -2387,7 +2389,7 @@ export const skipRobertPass = guardedAction("skipRobertPass", "reviewer", async 
     .maybeSingle();
   if (error) console.error("skipRobertPass failed", projectId, error.message);
   if (!project)
-    redirect(`${back}?error=${encodeURIComponent("This project isn't waiting on Robert anymore.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't waiting on Robert anymore.")}`);
 
   await logModAction(project.user_id as string, "project_robert_skipped", `${project.name}: skipped Robert's fraud review`, by);
   revalidatePath("/review");
@@ -2492,7 +2494,7 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canEditSubmission)
-    redirect(`${back}?error=${encodeURIComponent("You don't have permission to edit the submission.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You don't have permission to edit the submission.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't edit the submission of a project you own or collaborate on.",
   });
@@ -2514,18 +2516,18 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
   const editedImage = formData.get("editedImage");
   if (editedImage instanceof File && editedImage.size > 0) {
     if (editedImage.size > 15_000_000)
-      redirect(`${back}?error=${encodeURIComponent("Image: file too large (max 15MB).")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Image: file too large (max 15MB).")}`);
     try {
       edits.image_url = await uploadSubmissionImage(editedImage);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Image: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Image: ${(e as Error).message}`)}`);
     }
   }
   if (editedRepoUrl && editedRepoUrl !== current.repo_url) {
     try {
       await assertSafeExternalUrl(editedRepoUrl);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Repo URL: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Repo URL: ${(e as Error).message}`)}`);
     }
     edits.repo_url = editedRepoUrl;
   }
@@ -2533,12 +2535,12 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
     try {
       await assertSafeExternalUrl(editedDemoUrl);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Demo URL: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Demo URL: ${(e as Error).message}`)}`);
     }
     edits.demo_url = editedDemoUrl;
   }
   if (Object.keys(edits).length === 0)
-    redirect(`${back}?error=${encodeURIComponent("No changes to apply.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("No changes to apply.")}`);
 
   const { error } = await db.from("projects").update(edits).eq("id", projectId);
   if (error) {
@@ -2572,10 +2574,10 @@ export const sendBackToFirstPass = guardedAction("sendBackToFirstPass", "reviewe
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can send a project back to first pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can send a project back to first pass.")}`);
   await authorizeProjectAction(access, projectId, back);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("Say why you're sending this back to first pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Say why you're sending this back to first pass.")}`);
 
   const { data: current } = await db
     .from("projects")
@@ -2584,7 +2586,7 @@ export const sendBackToFirstPass = guardedAction("sendBackToFirstPass", "reviewe
     .single();
   if (!current) return;
   if (current.status !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2651,10 +2653,10 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can unship a project.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can unship a project.")}`);
   await authorizeProjectAction(access, projectId, back);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("Say why you're unshipping this project.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Say why you're unshipping this project.")}`);
 
   const { data: current } = await db
     .from("projects")
@@ -2663,7 +2665,7 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
     .single();
   if (!current) return;
   if (!(UNSHIPPABLE_STATUSES as readonly string[]).includes(current.status as string))
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in second pass or fraud review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in second pass or fraud review.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2716,7 +2718,7 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
 // Second pass now runs its own fraud checks (Telescreen) via the checklist
 // below, so there's no separate fraud stage left to skip.
 export const updateSecondPassChecklist = guardedAction("updateSecondPassChecklist", "reviewer", async (access, formData: FormData): Promise<void> => {
-  if (!access.canSecondPass) redirect(`/review?error=${encodeURIComponent("Only a final reviewer can update this.")}`);
+  if (!access.canSecondPass) refusedRedirect(`/review?error=${encodeURIComponent("Only a final reviewer can update this.")}`);
   const projectId = Number(formData.get("projectId") ?? 0);
   const field = String(formData.get("field") ?? "");
   const back = `/review/${projectId}`;
@@ -2744,7 +2746,7 @@ export const updateSecondPassChecklist = guardedAction("updateSecondPassChecklis
 export const adjustPixels = guardedAction("adjustPixels", "owner", async (access, formData: FormData): Promise<void> => {
   const by = actorName(access);
   const back = safeRedirectPath(formData.get("back"), "/pixels");
-  const fail = (message: string): never => redirect(flashPath(back, "error", message));
+  const fail = (message: string): never => refusedRedirect(flashPath(back, "error", message));
   const userId = String(formData.get("userId") ?? "").trim();
   const amount = Math.round(Number(formData.get("amount") ?? 0));
   const deduct = formData.get("mode") !== "grant";
@@ -2792,7 +2794,7 @@ export const transferPlayerPixels = guardedAction(
   async (access, formData: FormData): Promise<void> => {
     const by = actorName(access);
     const back = safeRedirectPath(formData.get("back"), "/pixels");
-    const fail = (message: string): never => redirect(flashPath(back, "error", message));
+    const fail = (message: string): never => refusedRedirect(flashPath(back, "error", message));
 
     const hereId = String(formData.get("here") ?? "").trim();
     const otherId = String(formData.get("other") ?? "").trim();
@@ -2882,12 +2884,12 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can remove a first-pass payout.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can remove a first-pass payout.")}`);
   await authorizeProjectAction(access, projectId, back);
 
   const { data: project } = await db.from("projects").select("status, name").eq("id", projectId).single();
   if (!project || project.status !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
 
   const { data: row } = await db
     .from("review_payouts")
@@ -2898,7 +2900,7 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!row) redirect(`${back}?error=${encodeURIComponent("No paid first-pass payout to remove on this project.")}`);
+  if (!row) refusedRedirect(`${back}?error=${encodeURIComponent("No paid first-pass payout to remove on this project.")}`);
 
   const amount = Number(row.paid_pixels) || 0;
   const { data: claimed } = await db
@@ -2914,7 +2916,7 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
     .eq("status", "paid")
     .select("id");
   if (!claimed || claimed.length === 0)
-    redirect(`${back}?error=${encodeURIComponent("That payout was already removed.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("That payout was already removed.")}`);
 
   let debited = false;
   if (row.credited && amount > 0) {
@@ -3297,16 +3299,16 @@ export const deflateProjectHours = guardedAction("deflateProjectHours", "owner",
 
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 1000);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("A reason is required to change hours.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("A reason is required to change hours.")}`);
 
   const { data: project } = await db
     .from("projects")
     .select("id, name, user_id, status, banned_at, rejected_at, approved_hours, level, funding_deducted_px")
     .eq("id", projectId)
     .maybeSingle();
-  if (!project) redirect(`${back}?error=${encodeURIComponent("Project not found.")}`);
+  if (!project) refusedRedirect(`${back}?error=${encodeURIComponent("Project not found.")}`);
   if (project.status !== "approved" || project.banned_at || project.rejected_at)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Only an approved, non-banned, non-rejected project can have its hours changed.")}`,
     );
 
@@ -3347,7 +3349,7 @@ export const deflateProjectHours = guardedAction("deflateProjectHours", "owner",
   }
   const deflateOwner = typeof ownerNewHours === "number";
   if (badInput || (!deflateOwner && collabTargets.length === 0))
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Fill in the new hours for at least one person, each a number of 0 or more that differs from their current hours.")}`,
     );
 
@@ -3505,11 +3507,11 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
   const back = safeRedirectPath(formData.get("returnTo"), `/review/${projectId}`);
   if (!projectId) return;
   if (!note)
-    redirect(`${back}?error=${encodeURIComponent("A note is required to extend the hours cutoff.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("A note is required to extend the hours cutoff.")}`);
 
   const since = new Date(sinceRaw);
   if (isNaN(since.getTime()) || since.getTime() >= hackatimeCutoffUnix * 1000)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent(`Pick a date before the ${hackatimeCutoffLabel} cutoff.`)}`,
     );
   const sinceUnix = Math.floor(since.getTime() / 1000);
@@ -3528,9 +3530,9 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
   // late (payout's already computed) and a banned/rejected project shouldn't
   // be touched here at all.
   if (project.status === "approved" || project.status === "rejected" || project.banned_at)
-    redirect(`${back}?error=${encodeURIComponent("This project has already been finalized.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project has already been finalized.")}`);
   if (((project.hackatime_projects as string[]) ?? []).length === 0)
-    redirect(`${back}?error=${encodeURIComponent("Link a Hackatime project to this project first.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Link a Hackatime project to this project first.")}`);
 
   const { data: owner } = await db
     .from("users")
@@ -3548,7 +3550,7 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
     redirect(`${back}?error=${encodeURIComponent("Couldn't reach Hackatime, try again.")}`);
   const currentSeconds = Number(project.hackatime_seconds) || 0;
   if (newSeconds <= currentSeconds)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Hackatime didn't return more hours than already credited , nothing changed.")}`,
     );
 
@@ -3588,11 +3590,11 @@ export const rejectProject = guardedAction("rejectProject", "owner", async (acce
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/projects/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to reject a project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to reject a project.")}`);
 
   const { data: target } = await db.from("projects").select("user_id").eq("id", projectId).single();
   if (target && (await isOwnProject(access, target.user_id, projectId)))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -3687,11 +3689,11 @@ export const banProject = guardedAction("banProject", "owner", async (access, fo
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/projects/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban a project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban a project.")}`);
 
   const { data: target } = await db.from("projects").select("user_id, banned_at").eq("id", projectId).single();
   if (target && (await isOwnProject(access, target.user_id, projectId)))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -3767,7 +3769,7 @@ export const holdReview = guardedAction("holdReview", "reviewer", async (access,
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/review/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to hold a review.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to hold a review.")}`);
   await authorizeProjectAction(access, projectId, returnTo, { allowOwn: true });
 
   // Don't overwrite another reviewer's active hold (owners may).
@@ -3780,7 +3782,7 @@ export const holdReview = guardedAction("holdReview", "reviewer", async (access,
   const currentHoldBy = (existing.hold_by as string | null) ?? null;
   const held = !!currentHoldBy && currentHoldBy.trim() !== "";
   if (!canSetHold({ held, holderSlackId: held ? slackIdFromActorName(currentHoldBy!) : "" }, access))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Another reviewer already holds this review. Only they, or an owner, can change it.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Another reviewer already holds this review. Only they, or an owner, can change it.")}`);
 
   // Compare-and-swap on the hold we just checked, so a hold placed by someone
   // else in between isn't clobbered either.
@@ -3873,7 +3875,7 @@ export const releaseReviewHold = guardedAction("releaseReviewHold", "reviewer", 
 
   const setById = slackIdFromActorName(current.hold_by as string);
   if (!access.isOwner && setById !== access.session.slackId)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Only the reviewer who held this, or an admin, can release it.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Only the reviewer who held this, or an admin, can release it.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -4141,7 +4143,7 @@ export const banIdea = guardedAction("banIdea", "owner", async (access, formData
   const returnTo = safeRedirectPath(formData.get("returnTo"), "/ideas");
   if (!ideaId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban an idea.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban an idea.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -4312,7 +4314,7 @@ export const massPlayerAction = guardedAction("massPlayerAction", "owner", async
   const by = actorName(access);
 
   const back = safeRedirectPath(formData.get("back"), "/players");
-  const fail = (msg: string) => redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(msg)}`);
+  const fail = (msg: string) => refusedRedirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(msg)}`);
   const ids = [...new Set(formData.getAll("userIds").map(String).filter(Boolean))];
   const message = String(formData.get("message") ?? "").trim().slice(0, 1000);
   const title = String(formData.get("title") ?? "").trim().slice(0, 100);
@@ -4421,7 +4423,7 @@ export const sendNotification = guardedAction("sendNotification", "owner", async
   const rawBackTo = String(formData.get("backTo") ?? "");
   const backTo = rawBackTo ? safeRedirectPath(rawBackTo, "/notify") : "";
   if (!title || !body) {
-    if (backTo) redirect(`${backTo}?error=${encodeURIComponent("Title and message are required.")}`);
+    if (backTo) refusedRedirect(`${backTo}?error=${encodeURIComponent("Title and message are required.")}`);
     return;
   }
 
@@ -4435,7 +4437,7 @@ export const sendNotification = guardedAction("sendNotification", "owner", async
       .limit(2);
     if (!data || data.length !== 1) {
       if (backTo)
-        redirect(
+        refusedRedirect(
           `${backTo}?error=${encodeURIComponent(
             data && data.length > 1
               ? `Multiple players match "${playerName}" , be more specific.`
@@ -4694,10 +4696,10 @@ export const messageReviewer = guardedAction("team.messageReviewer", "owner", as
   const message = String(formData.get("message") ?? "").trim().slice(0, 1500);
   if (!slackId || !message) return;
   const back = `/reviewers/${encodeURIComponent(slackId)}`;
-  const fail = (text: string): never => redirect(`${back}?error=${encodeURIComponent(text)}`);
+  const fail = (text: string): never => refusedRedirect(`${back}?error=${encodeURIComponent(text)}`);
   if (!(await getAdmin(slackId)) && !ownerSlackIds().includes(slackId)) fail("That person isn't on the review team.");
   const sent = await dmUser(slackId, `Message from ${access.session.name} on the Pixl team:\n\n${message}`);
-  if (!sent) fail("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.");
+  if (!sent) redirect(`${back}?error=${encodeURIComponent("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.")}`);
   redirect(`${back}?ok=${encodeURIComponent("Message sent.")}`);
 });
 
@@ -5915,10 +5917,7 @@ export const claimOrder = guardedAction("claimOrder", "fulfiller", async (access
   if (!Number.isSafeInteger(id) || id <= 0) return;
   const { data: order } = await db.from("shop_orders")
     .select("user_id, item_name, status").eq("id", id).maybeSingle();
-  if (!order || order.status !== "pending") {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || order.status !== "pending") refuseOrder(id, movedOn(order, "waiting to be claimed"));
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
@@ -5929,8 +5928,7 @@ export const claimOrder = guardedAction("claimOrder", "fulfiller", async (access
   }, { ships: shipsProvider(), reserveOnly: true });
   if (outcome.kind === "refused") {
     if (outcome.code === "not_pending" || outcome.code === "not_found") {
-      revalidatePath("/fulfillment");
-      return;
+      refuseOrder(id, "Someone else claimed this order first. Reload the page to see who has it.");
     }
     throw new Error(outcome.message);
   }
@@ -5954,19 +5952,14 @@ export const unclaimOrder = guardedAction("unclaimOrder", "fulfiller", async (ac
     .select("user_id, item_name, status, claimed_by, claimed_by_slack")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status !== "claimed") {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
-  }
+  const unclaimBack = formData.get("back");
+  if (!order || order.status !== "claimed") refuseOrder(id, movedOn(order, "claimed"), unclaimBack);
   if (!access.isOwner && order.claimed_by_slack !== access.session.slackId) {
     throw new Error("Only the fulfiller who claimed this order can unclaim it.");
   }
   const released = await releaseOrderClaim(id, access.session.slackId, access.isOwner);
   if (!released) {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
+    refuseOrder(id, "The claim could not be released (the order changed while you were doing it). Reload and check its status.", unclaimBack);
   }
   await logOrderAction(
     id,
@@ -5985,14 +5978,15 @@ export const unclaimOrder = guardedAction("unclaimOrder", "fulfiller", async (ac
 export const flagOrderOverBudget = guardedAction("flagOrderOverBudget", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   const note = String(formData.get("flagNote") ?? "").trim().slice(0, 300);
-  if (!id || !note) return;
+  if (!id) return;
+  if (!note) refuseOrder(id, "Say what's the cheapest you found, and where, so an owner can decide.");
   // Only the fulfiller working this order (or an owner) may park it.
   const { data: current } = await db
     .from("shop_orders")
     .select("claimed_by_slack")
     .eq("id", id)
     .maybeSingle();
-  if (!current) return;
+  if (!current) refuseOrder(id, "This order no longer exists.");
   if (!canFlagOrder({ claimed_by_slack: current.claimed_by_slack as string | null }, access)) {
     throw new Error("Only the fulfiller who claimed this order can flag it.");
   }
@@ -6008,7 +6002,7 @@ export const flagOrderOverBudget = guardedAction("flagOrderOverBudget", "fulfill
   if (!access.isOwner) update = update.eq("claimed_by_slack", access.session.slackId);
   const { data: changed, error } = await update.select("id").maybeSingle();
   if (error) throw new Error(error.message);
-  if (!changed) { revalidatePath("/fulfillment"); return; }
+  if (!changed) refuseOrder(id, "This order can't be flagged any more (it is finished, cancelled or claimed by someone else). Reload the page.");
   await logOrderAction(id, "order_flagged", `over budget: ${note}`, actorName(access));
   revalidatePath("/fulfillment");
 });
@@ -6031,6 +6025,45 @@ export const clearOrderFlag = guardedAction("clearOrderFlag", "owner", async (ac
 // stage where someone else owns it would step on their queue.
 function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
   return claimedSlack === access.session.slackId;
+}
+
+// refusedRedirect() for a refused action: same navigation, but guardedAction audits
+// it as "denied" (with the reason) instead of "ok".
+function refusedRedirect(url: string, reason?: string): never {
+  // Redirects that carry ?error= already hold the reason; read it from there.
+  let why = reason;
+  if (why === undefined) {
+    const raw = /[?&]error=([^&#]*)/.exec(url)?.[1] ?? "";
+    try {
+      why = decodeURIComponent(raw);
+    } catch {
+      why = raw;
+    }
+  }
+  try {
+    redirect(url);
+  } catch (e) {
+    throw markRefusal(e, why);
+  }
+  throw new Error("unreachable");
+}
+
+// Sends an order action's refusal back to the page with a reason. A bare
+// return resets the form and leaves the order unchanged with nothing on screen
+// saying why. `back` is a same-app path (a hidden form field from a page other
+// than the order page); anything else falls back to the order itself.
+function refuseOrder(id: number, message: string, back?: unknown): never {
+  revalidatePath("/fulfillment");
+  revalidatePath("/fulfillment/grants");
+  const target = safeRedirectPath(back, `/fulfillment?order=${id}`);
+  refusedRedirect(`${target}${target.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`, message);
+}
+
+// What an order's status means in a "this order moved on" refusal.
+function movedOn(order: { status?: unknown } | null, wanted: string): string {
+  return order
+    ? `This order is ${String(order.status)}, not ${wanted}. Reload the page to see its current state.`
+    : "This order no longer exists.";
 }
 
 // The buyer's Slack id, for the self-dealing checks (isOwnOrder).
@@ -6095,36 +6128,41 @@ async function orderIsGrant(order: { item_id?: number | null; is_grant?: boolean
 export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
+  // Every refusal goes back to the order with a reason. A bare return resets
+  // the form and leaves the order Claimed with nothing on screen saying why.
+  const back = `/fulfillment?mine=1&order=${id}`;
+  const refuse = (message: string): never => {
+    revalidatePath("/fulfillment");
+    refusedRedirect(`${back}&error=${encodeURIComponent(message)}`, message);
+  };
   // The transaction or grant this order was actually paid from - required so
   // every fulfilled order has a paper trail back to real HCB spend.
   const hcbLink = String(formData.get("hcbLink") ?? "").trim().slice(0, 300);
   // What it actually cost, in real dollars - not just the pixel price / budget.
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
   // Optional: where this was actually bought from. Kept on the item itself so
   // the next fulfiller sourcing the same item/region sees a known-working link.
   const sourceUrl = String(formData.get("sourceUrl") ?? "").trim().slice(0, 500);
   // Optional: shipping is not a separate stage. If there is delivery info,
   // record and DM it; grants, software and hand-delivered items simply have none.
   const tracking = String(formData.get("tracking") ?? "").trim().slice(0, 120);
-  if (
-    !hcbLink ||
-    !isSafeUrl(hcbLink) ||
-    !Number.isFinite(actualCostUsd) ||
-    actualCostUsd < 0 ||
-    (sourceUrl && !isSafeUrl(sourceUrl))
-  ) {
-    revalidatePath("/fulfillment");
-    return;
-  }
-  const { data: order } = await db
+  if (!hcbLink || !isSafeUrl(hcbLink)) return refuse("Paste the HCB link (it starts with https://).");
+  if (actualCostUsd === null) return refuse("The actual cost isn't a valid dollar figure. Use digits like 100.00.");
+  if (sourceUrl && !isSafeUrl(sourceUrl)) return refuse("The \"Bought from\" link must start with https://.");
+  const { data: order, error: orderErr } = await db
     .from("shop_orders")
     .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
-  const open = order?.status === "claimed" || order?.status === "ordered" || order?.status === "credited";
-  if (!order || !open || !ownsOrder(access, order.claimed_by_slack as string)) {
-    revalidatePath("/fulfillment");
-    return;
+  if (orderErr) {
+    console.error("fulfillOrder (load order)", orderErr.message);
+    return refuse("Couldn't load this order. Reload the page and try again.");
+  }
+  if (!order) return refuse("This order no longer exists.");
+  const open = order.status === "claimed" || order.status === "ordered" || order.status === "credited";
+  if (!open) return refuse(`This order is ${order.status}, so there is nothing to fulfill. Reload the page.`);
+  if (!ownsOrder(access, order.claimed_by_slack as string)) {
+    return refuse("This order is claimed by someone else. Reassign it to yourself first.");
   }
   // A claimed grant has its own one-step form (send the HCB invite); a direct
   // post must not silently treat it as an item purchase.
@@ -6145,7 +6183,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
     undefined,
     access.isOwner,
   );
-  if (!settled) { revalidatePath("/fulfillment"); return; }
+  if (!settled) return refuse("The order could not be recorded (it changed while you were saving). Reload and check its status.");
   if ((await refreshCommitmentAmount(id, { ships: shipsProvider() })) === "failed") {
     await logOrderAction(id, "ledger_refresh_failed", "funding ledger amount could not be updated", actorName(access));
   }
@@ -6197,6 +6235,7 @@ export const fulfillOrder = guardedAction("fulfillOrder", "fulfiller", async (ac
     console.error("fulfillOrder (fulfillment payout DM)", err instanceof Error ? err.message : err);
   }
   revalidatePath("/fulfillment");
+  redirect(back);
 });
 
 interface GrantOrderForSettlement {
@@ -6216,13 +6255,14 @@ async function completeGrant(
   grantLink: string,
   actualCostUsd: number,
   fulfillerDm = true,
+  allowSharedLink = false,
 ): Promise<boolean> {
   // Store the canonical grant URL, so `/grants/<hash>/spending` and a query
   // string cannot both settle as if they were different grants.
   const canonicalGrantLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
   const settled = await settleGrant(
     order.id, canonicalGrantLink, actualCostUsd, access.session.slackId, actorName(access), GRANT_FULFILLMENT_PAYOUT_PIXELS,
-    undefined, access.isOwner,
+    undefined, access.isOwner, allowSharedLink,
   );
   if (!settled) {
     revalidatePath("/fulfillment");
@@ -6274,20 +6314,36 @@ async function completeGrant(
 export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
-  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
-  if (!grantLink || !isSafeUrl(grantLink) || !Number.isFinite(actualCostUsd) || actualCostUsd < 0) {
+  // Every refusal goes back to the order with a reason. A bare return resets
+  // the form and leaves the order Claimed with nothing on screen saying why.
+  const back = `/fulfillment?mine=1&order=${id}`;
+  const refuse = (message: string): never => {
     revalidatePath("/fulfillment");
-    return;
+    refusedRedirect(`${back}&error=${encodeURIComponent(message)}`, message);
+  };
+  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
+  if (!grantLink || !isSafeUrl(grantLink)) {
+    return refuse("Paste the HCB grant link (it starts with https://).");
   }
-  const { data: order } = await db
+  if (actualCostUsd === null) {
+    return refuse("The amount isn't a valid dollar figure. Use digits like 100.00.");
+  }
+  const { data: order, error: orderErr } = await db
     .from("shop_orders")
     .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status !== "claimed" || !ownsOrder(access, order.claimed_by_slack as string)) {
-    revalidatePath("/fulfillment");
-    return;
+  if (orderErr) {
+    console.error("sendGrant (load order)", orderErr.message);
+    return refuse("Couldn't load this order. Reload the page and try again.");
+  }
+  if (!order) return refuse("This order no longer exists.");
+  if (order.status !== "claimed") {
+    return refuse(`This order is ${order.status}, not claimed, so there is nothing to send. Reload the page.`);
+  }
+  if (!ownsOrder(access, order.claimed_by_slack as string)) {
+    return refuse("This order is claimed by someone else. Reassign it to yourself first.");
   }
   if (!(await orderIsGrant(order))) {
     throw new Error("This order isn't a grant. Convert it to a grant first, or use the item flow.");
@@ -6295,12 +6351,45 @@ export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, 
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
-  await completeGrant(
+  // settleGrant refuses a link that is already on another order without saying
+  // so; name that order here so the fulfiller knows which link to fix.
+  const canonicalLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
+  const usedOn = new Set<number>();
+  for (const col of ["hcb_link", "tracking"] as const) {
+    const { data: used } = await db.from("shop_orders").select("id").neq("id", id).eq(col, canonicalLink).limit(10);
+    for (const row of used ?? []) usedOn.add(Number(row.id));
+  }
+  // Owner-only override for a grant that was topped up for this order, so the
+  // same link legitimately sits on two orders. Never honoured for anyone else.
+  const reuseRequested = formData.get("allowSharedLink") === "1";
+  if (reuseRequested && !access.isOwner) {
+    return refuse("Only an owner can record a grant link that is already on another order.");
+  }
+  const reuse = reuseRequested && usedOn.size > 0;
+  if (usedOn.size > 0 && !reuse) {
+    const first = [...usedOn][0];
+    return refuse(
+      `That HCB grant link is already recorded on order #${first}. If it's the same grant topped up for this order, an owner can use "Send anyway (reused grant)"; otherwise paste the link of the grant you sent for this order.`,
+    );
+  }
+  const settled = await completeGrant(
     access,
     { id, user_id: order.user_id as string, item_name: order.item_name as string },
     grantLink,
     actualCostUsd,
+    true,
+    reuse,
   );
+  if (settled && reuse) {
+    await logOrderAction(
+      id,
+      "grant_link_reused",
+      `grant ${canonicalLink} also recorded on order${usedOn.size > 1 ? "s" : ""} ${[...usedOn].map((n) => `#${n}`).join(", ")}; owner override`,
+      actorName(access),
+    );
+  }
+  if (!settled) return refuse("The grant could not be recorded (the order changed while you were sending). Reload and check its status.");
+  redirect(`/fulfillment?mine=1&order=${id}`);
 });
 
 // Shared by the single-row Mark sent form and the HCB grants import. Returns a
@@ -6384,21 +6473,25 @@ async function settleGrantForOwner(
 export const markGrantSent = guardedAction("markGrantSent", "owner", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
-  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
-  if (!grantLink || !isSafeUrl(grantLink) || !Number.isFinite(actualCostUsd) || actualCostUsd < 0) {
+  // Every refusal goes back to the grants page (same scope and funding filter)
+  // with a reason. A bare return resets the row's form with no message.
+  const funding = String(formData.get("funding") ?? "").slice(0, 40);
+  const query = new URLSearchParams({ scope: parseGrantScope(String(formData.get("scope") ?? "")) });
+  if (/^[a-z_]+$/.test(funding)) query.set("funding", funding);
+  const refuse = (message: string): never => {
     revalidatePath("/fulfillment/grants");
-    return;
-  }
+    query.set("error", message);
+    refusedRedirect(`/fulfillment/grants?${query.toString()}`, message);
+  };
+  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
+  if (!grantLink || !isSafeUrl(grantLink)) return refuse(`Order #${id}: paste the HCB grant link (it starts with https://).`);
+  if (actualCostUsd === null) return refuse(`Order #${id}: the amount isn't a valid dollar figure. Use digits like 100.00.`);
 
   const result = await settleGrantForOwner(access, id, grantLink, actualCostUsd, "the grant CSV");
-  if (!result.ok) {
-    if (result.reason === "This order is no longer waiting for a grant.") {
-      revalidatePath("/fulfillment/grants");
-      return;
-    }
-    throw new Error(result.reason);
-  }
+  if (!result.ok) return refuse(`Order #${id}: ${result.reason}`);
+  query.delete("error");
+  redirect(`/fulfillment/grants?${query.toString()}`);
 });
 
 // The no-OAuth import: an owner runs the official HCB CLI (`hcb grants --org
@@ -6582,8 +6675,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
     .eq("id", id)
     .maybeSingle();
   if (!order || (order.status !== "pending" && order.status !== "claimed")) {
-    revalidatePath("/fulfillment");
-    return;
+    refuseOrder(id, movedOn(order, "pending or claimed") + " Only an order nothing has been bought for can be converted.");
   }
   if (order.status === "claimed" && !access.isOwner && !ownsOrder(access, order.claimed_by_slack as string)) {
     throw new Error("Only the fulfiller who claimed this order can convert it.");
@@ -6591,10 +6683,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
-  if (await orderIsGrant(order)) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (await orderIsGrant(order)) refuseOrder(id, "This order already uses the grant flow.");
   const { data: changed, error } = await db
     .from("shop_orders")
     .update({ is_grant: true, item_flow: false })
@@ -6604,7 +6693,7 @@ export const convertOrderToGrant = guardedAction("convertOrderToGrant", "fulfill
     .select("id")
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (!changed) { revalidatePath("/fulfillment"); return; }
+  if (!changed) refuseOrder(id, "The order changed while converting it. Reload the page and check its status.");
   await logOrderAction(id, "order_converted_to_grant", "now uses the grant flow", actorName(access), order);
   revalidatePath("/fulfillment");
 });
@@ -6621,30 +6710,21 @@ export const updateOrderFulfillmentInfo = guardedAction("updateOrderFulfillmentI
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const hcbLink = String(formData.get("hcbLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
   const tracking = String(formData.get("tracking") ?? "").trim().slice(0, 120);
   // Same optional item-source-url handling as fulfillOrder above - this
   // is the escape hatch for fixing/updating it after the fact too.
   const sourceUrl = String(formData.get("sourceUrl") ?? "").trim().slice(0, 500);
-  if (
-    !hcbLink ||
-    !isSafeUrl(hcbLink) ||
-    !Number.isFinite(actualCostUsd) ||
-    actualCostUsd < 0 ||
-    (sourceUrl && !isSafeUrl(sourceUrl))
-  ) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!hcbLink || !isSafeUrl(hcbLink)) refuseOrder(id, "Paste the HCB link (it starts with https://).");
+  if (actualCostUsd === null) refuseOrder(id, "The actual cost isn't a valid dollar figure. Use digits like 100.00.");
+  if (sourceUrl && !isSafeUrl(sourceUrl)) refuseOrder(id, "The \"Bought from\" link must start with https://.");
   const { data: order } = await db
     .from("shop_orders")
     .select("hcb_link, actual_cost_usd, tracking, status, item_id")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status === "pending") {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order) refuseOrder(id, "This order no longer exists.");
+  if (order.status === "pending") refuseOrder(id, "This order hasn't been claimed yet, so there is no fulfillment info to correct.");
   const { error } = await db
     .from("shop_orders")
     .update({ hcb_link: hcbLink, actual_cost_usd: actualCostUsd, tracking })
@@ -6676,7 +6756,7 @@ export const reassignOrder = guardedAction("reassignOrder", "owner", async (acce
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const { data: target } = await db.from("shop_orders").select("user_id").eq("id", id).maybeSingle();
-  if (!target) return;
+  if (!target) refuseOrder(id, "This order no longer exists.");
   if (isOwnOrder({ player_slack: await buyerSlackFor(target.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't take over your own shop order.");
   }
@@ -6708,10 +6788,7 @@ export const cancelOrder = guardedAction("cancelOrder", "owner", async (access, 
   // which only the dashboard calls: the player's cancel route keeps using the
   // pending-only cancel_shop_order. Shipped and done orders are not cancellable.
   const cancellable = order?.status === "pending" || order?.status === "claimed" || order?.status === "ordered" || order?.status === "credited";
-  if (!order || !cancellable) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || !cancellable) refuseOrder(id, movedOn(order, "cancellable") + " Fulfilled orders can't be cancelled; use Unfulfill instead.");
   const { data: refunded, error } = await db.rpc(
     order.status === "pending" ? "cancel_shop_order" : "cancel_claimed_shop_order",
     { p_order_id: id, p_by: actorName(access) },
@@ -6748,25 +6825,16 @@ export const unfulfillOrder = guardedAction("unfulfillOrder", "owner", async (ac
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
   const flowValue = String(formData.get("flow") ?? "");
   const flow = flowValue === "grant" || flowValue === "item" ? flowValue : null;
-  if (!Number.isSafeInteger(id) || id <= 0 || !reason) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  if (!reason) refuseOrder(id, "Say why this order is being unfulfilled; it's shown in the order history.");
   const { data: order } = await db
     .from("shop_orders")
     .select("user_id, item_name, status")
     .eq("id", id)
     .maybeSingle();
-  if (!order || (order.status !== "done" && order.status !== "shipped")) {
-    revalidatePath("/fulfillment");
-    return;
-  }
+  if (!order || (order.status !== "done" && order.status !== "shipped")) refuseOrder(id, movedOn(order, "fulfilled"));
   const result = await unfulfillOrderInDb(id, reason, actorName(access), access.session.slackId, { flow });
-  if (!result) {
-    revalidatePath("/fulfillment");
-    revalidatePath("/fulfillment/grants");
-    return;
-  }
+  if (!result) refuseOrder(id, "The order could not be reopened (it changed while you were doing it). Reload and check its status.");
   if ((await refreshCommitmentAmount(id, { ships: shipsProvider() })) === "failed") {
     await logOrderAction(id, "ledger_refresh_failed", "funding ledger amount could not be updated", actorName(access));
   }
@@ -6827,9 +6895,9 @@ export const addSidequest = guardedAction("addSidequest", "owner", async (access
   const minHoursRaw = String(formData.get("minHours") ?? "").trim();
   const minHours = minHoursRaw === "" ? null : Math.max(0, Number(minHoursRaw));
   if (!name)
-    redirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
   if (minHoursRaw !== "" && !Number.isFinite(minHours))
-    redirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
   const { error } = await db.from("sidequests").insert({
     name,
     region,
@@ -6871,9 +6939,9 @@ export const updateSidequest = guardedAction("updateSidequest", "owner", async (
   const minHoursRaw = String(formData.get("minHours") ?? "").trim();
   const minHours = minHoursRaw === "" ? null : Math.max(0, Number(minHoursRaw));
   if (!name)
-    redirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
   if (minHoursRaw !== "" && !Number.isFinite(minHours))
-    redirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
   const { error } = await db
     .from("sidequests")
     .update({ name, region, npc, description, brief, reward, min_hours: minHours })
@@ -6892,11 +6960,10 @@ export const deleteSidequest = guardedAction("deleteSidequest", "owner", async (
   const { error } = await db.from("sidequests").delete().eq("id", id);
   if (error) {
     console.error("deleteSidequest", error.message);
-    const msg =
-      error.code === "23503"
-        ? "Can't delete , a shipped project is still linked to this sidequest."
-        : "Couldn't delete the sidequest.";
-    redirect(`/sidequests?error=${encodeURIComponent(msg)}`);
+    if (error.code === "23503") {
+      refusedRedirect(`/sidequests?error=${encodeURIComponent("Can't delete , a shipped project is still linked to this sidequest.")}`);
+    }
+    redirect(`/sidequests?error=${encodeURIComponent("Couldn't delete the sidequest.")}`);
   }
   revalidatePath("/sidequests");
 });
@@ -6990,14 +7057,14 @@ function npcError(error: { message: string; code?: string }): string {
 
 export const addNpc = guardedAction("addNpc", "owner", async (access, formData: FormData): Promise<void> => {
   const fail = (msg: string): never =>
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
+    refusedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
   const fields = npcFields(formData, fail);
   const { error } = await db
     .from("npcs")
     .insert({ ...fields, created_by: actorName(access) });
   if (error) {
     console.error("addNpc", error.message);
-    fail(npcError(error));
+    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&created=npc");
@@ -7007,12 +7074,12 @@ export const updateNpc = guardedAction("updateNpc", "owner", async (access, form
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const fail = (msg: string): never =>
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
+    refusedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
   const fields = npcFields(formData, fail);
   const { error } = await db.from("npcs").update(fields).eq("id", id);
   if (error) {
     console.error("updateNpc", error.message);
-    fail(npcError(error));
+    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&saved=npc");
@@ -7042,7 +7109,7 @@ export const deleteNpc = guardedAction("deleteNpc", "owner", async (access, form
 
 export const createEvent = guardedAction("createEvent", "owner", async (access, formData: FormData): Promise<void> => {
   const type = String(formData.get("type") ?? "");
-  const fail = (msg: string) => redirect(`/events?error=${encodeURIComponent(msg)}`);
+  const fail = (msg: string) => refusedRedirect(`/events?error=${encodeURIComponent(msg)}`);
   if (!(type in EVENT_TYPES)) fail("Pick an event type.");
   const name = String(formData.get("name") ?? "").trim().slice(0, 100);
   if (!name) fail("Give the event a name players will see.");
@@ -7198,7 +7265,7 @@ export const addVaultLevel = guardedAction("addVaultLevel", "owner", async (acce
   const top2_re = Number(formData.get("top2_re") ?? 0) || 0;
   const top3_re = Number(formData.get("top3_re") ?? 0) || 0;
   if (!level || !title)
-    redirect(`/community-goals?error=${encodeURIComponent("A level needs a number and a title.")}`);
+    refusedRedirect(`/community-goals?error=${encodeURIComponent("A level needs a number and a title.")}`);
   const { error } = await db
     .from("vault_levels")
     .insert({ level, energy_required, title, blurb, rewards, position, active: true, top1_re, top2_re, top3_re });
@@ -7269,7 +7336,7 @@ export const addStoryNode = guardedAction("addStoryNode", "owner", async (access
   const s = (k: string, max: number) => String(formData.get(k) ?? "").trim().slice(0, max);
   const title = s("title", 120);
   if (!title)
-    redirect(`/story?error=${encodeURIComponent("A node needs a title.")}`);
+    refusedRedirect(`/story?error=${encodeURIComponent("A node needs a title.")}`);
   const { error } = await db.from("story_nodes").insert({
     kind: s("kind", 20) || "chapter",
     seal: s("seal", 8),
@@ -7443,7 +7510,7 @@ export const removeShowNTellEntry = guardedAction("removeShowNTellEntry", "owner
 // earned and unspent, then spends the 220 px. Only ever their own account.
 export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "reviewer", async (access): Promise<void> => {
   const back = "/review/stats";
-  const fail = (message: string): never => redirect(`${back}?error=${encodeURIComponent(message)}`);
+  const fail = (message: string): never => refusedRedirect(`${back}?error=${encodeURIComponent(message)}`);
   const view = await getReviewGrantView(access.session.slackId);
   if (!view) return fail("No Pixl account found for you, log into Pixl once first.");
   if (!view.itemId) return fail("The food grant isn't in the shop yet.");
@@ -7457,7 +7524,7 @@ export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "r
   const result = (data ?? {}) as { ok?: boolean; error?: string; price?: number };
   if (!result.ok) {
     if (result.error === "insufficient") return fail(`Not enough pixels, the grant costs ${result.price ?? 220} px.`);
-    return fail("Couldn't claim it, try the shop instead.");
+    return redirect(`${back}?error=${encodeURIComponent("Couldn't claim it, try the shop instead.")}`);
   }
   revalidatePath(back);
   redirect(`${back}?ok=${encodeURIComponent("Food grant claimed, 220 px spent. The team will reach out about getting it to you.")}`);

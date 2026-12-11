@@ -1,0 +1,99 @@
+$ next build
+▲ Next.js 16.4.5 (Turbopack)
+✓ Running next.config.ts took 114ms
+- Experiments (use with caution):
+  · serverActions
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 2.1s
+  Running TypeScript ...
+  Finished TypeScript in 2.5s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/8) ...
+  Generating static pages using 7 workers (2/8) 
+  Generating static pages using 7 workers (4/8) 
+  Generating static pages using 7 workers (6/8) 
+✓ Generating static pages using 7 workers (8/8) in 148ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ƒ /_not-found
+├ ƒ /admins
+├ ƒ /api/auth/callback
+├ ƒ /api/auth/login
+├ ƒ /api/auth/logout
+├ ƒ /api/cron/ai-drafts
+├ ƒ /api/cron/fulfillment-airbridge
+├ ƒ /api/cron/queue-health
+├ ƒ /api/cron/review-assignments
+├ ƒ /api/cron/robert-sync
+├ ƒ /api/cron/ships-snapshot
+├ ƒ /api/fulfillment/grants/export
+├ ƒ /api/health
+├ ƒ /api/projects/[id]/commits
+├ ƒ /api/projects/[id]/commits/[sha]
+├ ƒ /api/projects/[id]/readme
+├ ƒ /api/projects/export
+├ ƒ /api/review/pending
+├ ƒ /api/robert/outcome
+├ ƒ /api/search
+├ ƒ /api/tickets
+├ ƒ /api/tickets/[ts]/reply
+├ ƒ /api/tickets/[ts]/resolve
+├ ƒ /api/tickets/[ts]/thread
+├ ƒ /bans
+├ ƒ /budget
+├ ƒ /community-goals
+├ ƒ /events
+├ ƒ /forms
+├ ƒ /fulfillers/[id]
+├ ƒ /fulfillment
+├ ƒ /fulfillment/airbridge-preview
+├ ƒ /fulfillment/grants
+├ ƒ /fulfillment/label/[id]
+├ ○ /icon.png
+├ ƒ /ideas
+├ ƒ /login
+├ ƒ /notify
+├ ƒ /nps
+├ ƒ /operations
+├ ƒ /pixels
+├ ƒ /players
+├ ƒ /players/[id]
+├ ƒ /projects
+├ ƒ /projects/[id]
+├ ƒ /referrals
+├ ƒ /removed
+├ ƒ /reports
+├ ƒ /reports/[id]
+├ ƒ /review
+├ ƒ /review/[id]
+├ ƒ /review/audit
+├ ƒ /review/ending-score
+├ ƒ /review/fraud-reviews
+├ ƒ /review/guidelines
+├ ƒ /review/hardware
+├ ƒ /review/log
+├ ƒ /review/proposed-bans
+├ ƒ /review/reviewed
+├ ƒ /review/spot-check
+├ ƒ /review/stats
+├ ƒ /reviewers
+├ ƒ /reviewers/[id]
+├ ƒ /settings
+├ ƒ /shop
+├ ƒ /shop-detail
+├ ƒ /show-n-tell
+├ ƒ /sidequests
+├ ƒ /stats
+├ ƒ /story
+├ ƒ /tickets
+└ ƒ /violations
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

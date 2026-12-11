@@ -101,3 +101,22 @@ export function isNavigationSignal(e: unknown): boolean {
     (digest.startsWith("NEXT_REDIRECT") || digest.startsWith("NEXT_HTTP_ERROR_FALLBACK") || digest === "NEXT_NOT_FOUND")
   );
 }
+
+// A refused action ends in redirect() back to the page with an ?error= message,
+// which is a navigation signal and would audit as "ok". Tagging the redirect
+// error with the reason lets guardedAction record it as "denied" instead.
+// Reasons are fixed sentences plus order ids, never player data.
+const REFUSAL = Symbol.for("pixl.actionRefusal");
+
+export function markRefusal<T>(e: T, reason: string): T {
+  if (typeof e === "object" && e !== null) {
+    Object.defineProperty(e, REFUSAL, { value: reason.slice(0, 200), configurable: true });
+  }
+  return e;
+}
+
+export function refusalReason(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return null;
+  const v = (e as Record<symbol, unknown>)[REFUSAL];
+  return typeof v === "string" ? v : null;
+}

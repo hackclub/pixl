@@ -15,7 +15,7 @@ import {
   satisfies,
   type RoleInputs,
 } from "./roles";
-import { clientIp, errorCode, fieldNamesFromArgs, isNavigationSignal, targetFromArgs } from "./auditTarget";
+import { clientIp, errorCode, fieldNamesFromArgs, isNavigationSignal, markRefusal, refusalReason, targetFromArgs } from "./auditTarget";
 
 const session = (slackId: string) => ({ slackId, name: slackId, exp: 0 });
 const inputs = (over: Partial<RoleInputs> = {}): RoleInputs => ({
@@ -236,4 +236,59 @@ describe("every server action is guarded", () => {
       for (const m of consts) expect(`${m[1]}: ${m[2]}`).toBe(`${m[1]}: guardedAction`);
     });
   }
+});
+
+describe("refusal tagging", () => {
+  test("a tagged error reports its reason, an untagged one does not", () => {
+    const e = new Error("NEXT_REDIRECT");
+    expect(refusalReason(e)).toBeNull();
+    expect(markRefusal(e, "Order #1: nope")).toBe(e);
+    expect(refusalReason(e)).toBe("Order #1: nope");
+  });
+  test("non-objects are ignored and long reasons are capped", () => {
+    expect(markRefusal("x", "y")).toBe("x");
+    expect(refusalReason("x")).toBeNull();
+    const e = markRefusal(new Error("r"), "a".repeat(500));
+    expect(refusalReason(e)!.length).toBe(200);
+  });
+});
+
+describe("review-flow refusals are audited as denied", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "actions.ts"), "utf8");
+  const REVIEW_ACTIONS = [
+    "reviewProject", "setProjectLevel", "updateFundingAmount", "applySubmissionEdits",
+    "sendBackToFirstPass", "unshipProject", "updateSecondPassChecklist", "rejectProject",
+    "banProject", "holdReview", "releaseReviewHold",
+  ];
+  test("a refusal in a review action goes through refusedRedirect, not redirect", () => {
+    for (const name of REVIEW_ACTIONS) {
+      const start = src.indexOf(`export const ${name} = guardedAction(`);
+      expect(start).toBeGreaterThan(-1);
+      const next = src.indexOf("\nexport const ", start + 10);
+      const body = src.slice(start, next === -1 ? undefined : next);
+      for (const m of body.matchAll(/(?<![A-Za-z0-9_.])redirect\(/g)) {
+        const call = body.slice(m.index!, m.index! + 330).split(");")[0]!;
+        // Only a real save failure may still redirect with ?error= the old way.
+        if (call.includes("error=")) expect(call).toMatch(/Couldn't save|Failed to save/);
+      }
+    }
+  });
+});
+
+describe("every ?error= redirect is either a tagged refusal or a real failure", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "actions.ts"), "utf8");
+  // Messages that report something breaking (save failed, upstream down), not a
+  // refusal. Anything else that redirects back with ?error= must use
+  // refusedRedirect so the audit row says denied.
+  const FAILURE = /Couldn't|Could not|Failed to|Slack returned no|Airtable push failed|robert_error|result\.error|\(failure\)|summary|npcError|Robert did not|migration|failed\.length/i;
+  test("a plain redirect with ?error= is only used for failures", () => {
+    const offenders: string[] = [];
+    for (const m of src.matchAll(/(?<![A-Za-z0-9_.])redirect\(/g)) {
+      const call = src.slice(m.index!, m.index! + 330).split(");")[0]!;
+      if ((call.includes("error=") || call.includes('"error"')) && !FAILURE.test(call)) {
+        offenders.push(`line ${src.slice(0, m.index!).split("\n").length}: ${call.slice(0, 80)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

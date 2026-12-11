@@ -1,6 +1,6 @@
 # Staff MCP
 
-A role-gated MCP endpoint (reads, plus one owner-only write) at `/api/mcp` on the internal dashboard
+A role-gated MCP endpoint (reads, plus a few capped owner-only writes) at `/api/mcp` on the internal dashboard
 (`dash.pixl.hackclub.com`). Any staff role can use it from Claude Code, Claude
 Desktop or another MCP client, and sees only the tools their role allows.
 
@@ -68,6 +68,9 @@ role check on top.
 | `pixels_ledger` | owner | Recent pixel transactions, filterable by player |
 | `project_full` | owner | Every staff-visible project field, any status |
 | `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then the confirm token) |
+| `player_notify` | owner, **writes** | In-game notification to one player (token bound to the exact text; 50 a day) |
+| `ban_player` | owner, **writes** | Temporary or permanent ban with a DM or email to the player (10 a day; refuses already-banned and yourself) |
+| `ban_lift` | owner, **writes** | Lift a player's active bans, with a DM or email |
 | `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
 | `owner_team` | owner | Who holds which staff role |
 | `shop_stock` | fulfiller | Low/out-of-stock options per item, region and choice |
@@ -78,9 +81,11 @@ role check on top.
 | `review_stats` | owner | Reviewer throughput and weekly-minimum progress |
 | `referrals` | owner | Referral status and payouts |
 | `reports_open` | owner | Open player reports and violations |
-| `ship_trends` | any staff | Ships per day over the last N days |
+| `ship_trends` | any staff | Ships per day over the last N days; `basis: first` counts each project once, on its first ship |
 | `review_turnaround` | reviewer | Median/avg hours from ship to verdict |
-| `level_distribution` | owner | Player counts per level |
+| `level_distribution` | owner | Player counts per level, computed from lifetime RE |
+| `signup_trend` | owner | New players per day over the last N days |
+| `shop_top_items` | fulfiller | Most ordered shop items over the last N days |
 | `hackatime_by_type` | owner | Tracked hours by project type |
 | `bans_active` | owner | Currently active bans |
 | `violations_recent` | owner | Violation counts and recent entries |
@@ -97,8 +102,11 @@ Owners satisfy every role gate, so they get all of the above.
 1. Read-only by default. A write tool is owner-only, sets `write: true` (clients
    then prompt), requires a reason, previews first and applies only with a single-use confirm token the server signed, is
    capped per call and per day, and writes the same ledger and moderation-log
-   rows as the dashboard. No verdict, ban or payout-approval tools, no SQL
-   passthrough.
+   rows as the dashboard. A write must reuse the dashboard's own helper or
+   rule (own-order check, grant and payout rules, `logModAction`, `dmOrEmail`)
+   instead of copying it; if the logic only lives inside a `'use server'` file,
+   extract it to `lib/` first (this is why order claim/fulfil are not tools yet).
+   No verdict or payout-approval tools, no SQL passthrough.
 2. Lowest role that needs it. Reuse the dashboard's own visibility rules
    (`canReadReviewEvidence`, `openableQueueIds`, queue scope) rather than
    re-deriving them.

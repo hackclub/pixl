@@ -268,6 +268,18 @@ export function OrderActions({
             <ActionButton pendingLabel="Sending..." icon="send">
               Grant sent
             </ActionButton>
+            {canManage && (
+              <ActionButton
+                variant="outline"
+                pendingLabel="Sending..."
+                icon="send"
+                name="allowSharedLink"
+                value="1"
+                confirm="Record this grant link even though it is already on another order? Only do this when the same HCB grant was topped up for this order."
+              >
+                Send anyway (reused grant)
+              </ActionButton>
+            )}
           </div>
         </form>
         <div className="flex flex-wrap items-center gap-2">
