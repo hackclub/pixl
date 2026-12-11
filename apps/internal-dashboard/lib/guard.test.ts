@@ -274,3 +274,21 @@ describe("review-flow refusals are audited as denied", () => {
     }
   });
 });
+
+describe("every ?error= redirect is either a tagged refusal or a real failure", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "actions.ts"), "utf8");
+  // Messages that report something breaking (save failed, upstream down), not a
+  // refusal. Anything else that redirects back with ?error= must use
+  // refusedRedirect so the audit row says denied.
+  const FAILURE = /Couldn't|Could not|Failed to|Slack returned no|Airtable push failed|robert_error|result\.error|\(failure\)|summary|npcError|Robert did not|migration|failed\.length/i;
+  test("a plain redirect with ?error= is only used for failures", () => {
+    const offenders: string[] = [];
+    for (const m of src.matchAll(/(?<![A-Za-z0-9_.])redirect\(/g)) {
+      const call = src.slice(m.index!, m.index! + 330).split(");")[0]!;
+      if ((call.includes("error=") || call.includes('"error"')) && !FAILURE.test(call)) {
+        offenders.push(`line ${src.slice(0, m.index!).split("\n").length}: ${call.slice(0, 80)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

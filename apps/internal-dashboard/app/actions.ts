@@ -2239,7 +2239,7 @@ export const submitHardwareToRobert = guardedAction("submitHardwareToRobert", "r
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can submit a project to Robert.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can submit a project to Robert.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't submit a project you own or collaborate on.",
   });
@@ -2263,7 +2263,7 @@ export const submitHardwareToRobert = guardedAction("submitHardwareToRobert", "r
     .maybeSingle();
   if (error) console.error("submitHardwareToRobert failed", projectId, error.message);
   if (!project)
-    redirect(`${back}?error=${encodeURIComponent("This project can't be sent to Robert (not a hardware project in Spot check, or already submitted).")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project can't be sent to Robert (not a hardware project in Spot check, or already submitted).")}`);
 
   await submitToRobert(projectId);
   const { data: after } = await db
@@ -2304,7 +2304,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can send a project back to Robert.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can send a project back to Robert.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't send a project you own or collaborate on back to Robert.",
   });
@@ -2317,7 +2317,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
     .is("banned_at", null)
     .maybeSingle();
   if (!old || old.second_pass_verdict !== "not_fraud")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in Spot check with a Robert review to replace.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in Spot check with a Robert review to replace.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2343,7 +2343,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
     .select("id, name, user_id")
     .maybeSingle();
   if (error) console.error("resendToRobert failed", projectId, error.message);
-  if (!project) redirect(`${back}?error=${encodeURIComponent("This project moved on, try again from its page.")}`);
+  if (!project) refusedRedirect(`${back}?error=${encodeURIComponent("This project moved on, try again from its page.")}`);
 
   await submitToRobert(projectId);
   const { data: after } = await db
@@ -2367,7 +2367,7 @@ export const skipRobertPass = guardedAction("skipRobertPass", "reviewer", async 
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass && !access.isOwner)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can skip Robert's review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer or an owner can skip Robert's review.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't skip Robert's review on a project you own or collaborate on.",
   });
@@ -2389,7 +2389,7 @@ export const skipRobertPass = guardedAction("skipRobertPass", "reviewer", async 
     .maybeSingle();
   if (error) console.error("skipRobertPass failed", projectId, error.message);
   if (!project)
-    redirect(`${back}?error=${encodeURIComponent("This project isn't waiting on Robert anymore.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't waiting on Robert anymore.")}`);
 
   await logModAction(project.user_id as string, "project_robert_skipped", `${project.name}: skipped Robert's fraud review`, by);
   revalidatePath("/review");
@@ -2746,7 +2746,7 @@ export const updateSecondPassChecklist = guardedAction("updateSecondPassChecklis
 export const adjustPixels = guardedAction("adjustPixels", "owner", async (access, formData: FormData): Promise<void> => {
   const by = actorName(access);
   const back = safeRedirectPath(formData.get("back"), "/pixels");
-  const fail = (message: string): never => redirect(flashPath(back, "error", message));
+  const fail = (message: string): never => refusedRedirect(flashPath(back, "error", message));
   const userId = String(formData.get("userId") ?? "").trim();
   const amount = Math.round(Number(formData.get("amount") ?? 0));
   const deduct = formData.get("mode") !== "grant";
@@ -2794,7 +2794,7 @@ export const transferPlayerPixels = guardedAction(
   async (access, formData: FormData): Promise<void> => {
     const by = actorName(access);
     const back = safeRedirectPath(formData.get("back"), "/pixels");
-    const fail = (message: string): never => redirect(flashPath(back, "error", message));
+    const fail = (message: string): never => refusedRedirect(flashPath(back, "error", message));
 
     const hereId = String(formData.get("here") ?? "").trim();
     const otherId = String(formData.get("other") ?? "").trim();
@@ -2884,12 +2884,12 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can remove a first-pass payout.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can remove a first-pass payout.")}`);
   await authorizeProjectAction(access, projectId, back);
 
   const { data: project } = await db.from("projects").select("status, name").eq("id", projectId).single();
   if (!project || project.status !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
 
   const { data: row } = await db
     .from("review_payouts")
@@ -2900,7 +2900,7 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!row) redirect(`${back}?error=${encodeURIComponent("No paid first-pass payout to remove on this project.")}`);
+  if (!row) refusedRedirect(`${back}?error=${encodeURIComponent("No paid first-pass payout to remove on this project.")}`);
 
   const amount = Number(row.paid_pixels) || 0;
   const { data: claimed } = await db
@@ -2916,7 +2916,7 @@ export const removeFirstPassPayout = guardedAction("removeFirstPassPayout", "rev
     .eq("status", "paid")
     .select("id");
   if (!claimed || claimed.length === 0)
-    redirect(`${back}?error=${encodeURIComponent("That payout was already removed.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("That payout was already removed.")}`);
 
   let debited = false;
   if (row.credited && amount > 0) {
@@ -3299,16 +3299,16 @@ export const deflateProjectHours = guardedAction("deflateProjectHours", "owner",
 
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 1000);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("A reason is required to change hours.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("A reason is required to change hours.")}`);
 
   const { data: project } = await db
     .from("projects")
     .select("id, name, user_id, status, banned_at, rejected_at, approved_hours, level, funding_deducted_px")
     .eq("id", projectId)
     .maybeSingle();
-  if (!project) redirect(`${back}?error=${encodeURIComponent("Project not found.")}`);
+  if (!project) refusedRedirect(`${back}?error=${encodeURIComponent("Project not found.")}`);
   if (project.status !== "approved" || project.banned_at || project.rejected_at)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Only an approved, non-banned, non-rejected project can have its hours changed.")}`,
     );
 
@@ -3349,7 +3349,7 @@ export const deflateProjectHours = guardedAction("deflateProjectHours", "owner",
   }
   const deflateOwner = typeof ownerNewHours === "number";
   if (badInput || (!deflateOwner && collabTargets.length === 0))
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Fill in the new hours for at least one person, each a number of 0 or more that differs from their current hours.")}`,
     );
 
@@ -3507,11 +3507,11 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
   const back = safeRedirectPath(formData.get("returnTo"), `/review/${projectId}`);
   if (!projectId) return;
   if (!note)
-    redirect(`${back}?error=${encodeURIComponent("A note is required to extend the hours cutoff.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("A note is required to extend the hours cutoff.")}`);
 
   const since = new Date(sinceRaw);
   if (isNaN(since.getTime()) || since.getTime() >= hackatimeCutoffUnix * 1000)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent(`Pick a date before the ${hackatimeCutoffLabel} cutoff.`)}`,
     );
   const sinceUnix = Math.floor(since.getTime() / 1000);
@@ -3530,9 +3530,9 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
   // late (payout's already computed) and a banned/rejected project shouldn't
   // be touched here at all.
   if (project.status === "approved" || project.status === "rejected" || project.banned_at)
-    redirect(`${back}?error=${encodeURIComponent("This project has already been finalized.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project has already been finalized.")}`);
   if (((project.hackatime_projects as string[]) ?? []).length === 0)
-    redirect(`${back}?error=${encodeURIComponent("Link a Hackatime project to this project first.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Link a Hackatime project to this project first.")}`);
 
   const { data: owner } = await db
     .from("users")
@@ -3550,7 +3550,7 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
     redirect(`${back}?error=${encodeURIComponent("Couldn't reach Hackatime, try again.")}`);
   const currentSeconds = Number(project.hackatime_seconds) || 0;
   if (newSeconds <= currentSeconds)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("Hackatime didn't return more hours than already credited , nothing changed.")}`,
     );
 
@@ -4143,7 +4143,7 @@ export const banIdea = guardedAction("banIdea", "owner", async (access, formData
   const returnTo = safeRedirectPath(formData.get("returnTo"), "/ideas");
   if (!ideaId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban an idea.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban an idea.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -4314,7 +4314,7 @@ export const massPlayerAction = guardedAction("massPlayerAction", "owner", async
   const by = actorName(access);
 
   const back = safeRedirectPath(formData.get("back"), "/players");
-  const fail = (msg: string) => redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(msg)}`);
+  const fail = (msg: string) => refusedRedirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(msg)}`);
   const ids = [...new Set(formData.getAll("userIds").map(String).filter(Boolean))];
   const message = String(formData.get("message") ?? "").trim().slice(0, 1000);
   const title = String(formData.get("title") ?? "").trim().slice(0, 100);
@@ -4423,7 +4423,7 @@ export const sendNotification = guardedAction("sendNotification", "owner", async
   const rawBackTo = String(formData.get("backTo") ?? "");
   const backTo = rawBackTo ? safeRedirectPath(rawBackTo, "/notify") : "";
   if (!title || !body) {
-    if (backTo) redirect(`${backTo}?error=${encodeURIComponent("Title and message are required.")}`);
+    if (backTo) refusedRedirect(`${backTo}?error=${encodeURIComponent("Title and message are required.")}`);
     return;
   }
 
@@ -4437,7 +4437,7 @@ export const sendNotification = guardedAction("sendNotification", "owner", async
       .limit(2);
     if (!data || data.length !== 1) {
       if (backTo)
-        redirect(
+        refusedRedirect(
           `${backTo}?error=${encodeURIComponent(
             data && data.length > 1
               ? `Multiple players match "${playerName}" , be more specific.`
@@ -4696,10 +4696,10 @@ export const messageReviewer = guardedAction("team.messageReviewer", "owner", as
   const message = String(formData.get("message") ?? "").trim().slice(0, 1500);
   if (!slackId || !message) return;
   const back = `/reviewers/${encodeURIComponent(slackId)}`;
-  const fail = (text: string): never => redirect(`${back}?error=${encodeURIComponent(text)}`);
+  const fail = (text: string): never => refusedRedirect(`${back}?error=${encodeURIComponent(text)}`);
   if (!(await getAdmin(slackId)) && !ownerSlackIds().includes(slackId)) fail("That person isn't on the review team.");
   const sent = await dmUser(slackId, `Message from ${access.session.name} on the Pixl team:\n\n${message}`);
-  if (!sent) fail("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.");
+  if (!sent) redirect(`${back}?error=${encodeURIComponent("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.")}`);
   redirect(`${back}?ok=${encodeURIComponent("Message sent.")}`);
 });
 
@@ -6027,7 +6027,7 @@ function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
   return claimedSlack === access.session.slackId;
 }
 
-// redirect() for a refused action: same navigation, but guardedAction audits
+// refusedRedirect() for a refused action: same navigation, but guardedAction audits
 // it as "denied" (with the reason) instead of "ok".
 function refusedRedirect(url: string, reason?: string): never {
   // Redirects that carry ?error= already hold the reason; read it from there.
@@ -6895,9 +6895,9 @@ export const addSidequest = guardedAction("addSidequest", "owner", async (access
   const minHoursRaw = String(formData.get("minHours") ?? "").trim();
   const minHours = minHoursRaw === "" ? null : Math.max(0, Number(minHoursRaw));
   if (!name)
-    redirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
   if (minHoursRaw !== "" && !Number.isFinite(minHours))
-    redirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
   const { error } = await db.from("sidequests").insert({
     name,
     region,
@@ -6939,9 +6939,9 @@ export const updateSidequest = guardedAction("updateSidequest", "owner", async (
   const minHoursRaw = String(formData.get("minHours") ?? "").trim();
   const minHours = minHoursRaw === "" ? null : Math.max(0, Number(minHoursRaw));
   if (!name)
-    redirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("A sidequest needs a name.")}`);
   if (minHoursRaw !== "" && !Number.isFinite(minHours))
-    redirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
+    refusedRedirect(`/sidequests?error=${encodeURIComponent("Minimum hours must be a number.")}`);
   const { error } = await db
     .from("sidequests")
     .update({ name, region, npc, description, brief, reward, min_hours: minHours })
@@ -6960,11 +6960,10 @@ export const deleteSidequest = guardedAction("deleteSidequest", "owner", async (
   const { error } = await db.from("sidequests").delete().eq("id", id);
   if (error) {
     console.error("deleteSidequest", error.message);
-    const msg =
-      error.code === "23503"
-        ? "Can't delete , a shipped project is still linked to this sidequest."
-        : "Couldn't delete the sidequest.";
-    redirect(`/sidequests?error=${encodeURIComponent(msg)}`);
+    if (error.code === "23503") {
+      refusedRedirect(`/sidequests?error=${encodeURIComponent("Can't delete , a shipped project is still linked to this sidequest.")}`);
+    }
+    redirect(`/sidequests?error=${encodeURIComponent("Couldn't delete the sidequest.")}`);
   }
   revalidatePath("/sidequests");
 });
@@ -7058,14 +7057,14 @@ function npcError(error: { message: string; code?: string }): string {
 
 export const addNpc = guardedAction("addNpc", "owner", async (access, formData: FormData): Promise<void> => {
   const fail = (msg: string): never =>
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
+    refusedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
   const fields = npcFields(formData, fail);
   const { error } = await db
     .from("npcs")
     .insert({ ...fields, created_by: actorName(access) });
   if (error) {
     console.error("addNpc", error.message);
-    fail(npcError(error));
+    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&created=npc");
@@ -7075,12 +7074,12 @@ export const updateNpc = guardedAction("updateNpc", "owner", async (access, form
   const id = Number(formData.get("id") ?? 0);
   if (!id) return;
   const fail = (msg: string): never =>
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
+    refusedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(msg)}`);
   const fields = npcFields(formData, fail);
   const { error } = await db.from("npcs").update(fields).eq("id", id);
   if (error) {
     console.error("updateNpc", error.message);
-    fail(npcError(error));
+    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&saved=npc");
@@ -7110,7 +7109,7 @@ export const deleteNpc = guardedAction("deleteNpc", "owner", async (access, form
 
 export const createEvent = guardedAction("createEvent", "owner", async (access, formData: FormData): Promise<void> => {
   const type = String(formData.get("type") ?? "");
-  const fail = (msg: string) => redirect(`/events?error=${encodeURIComponent(msg)}`);
+  const fail = (msg: string) => refusedRedirect(`/events?error=${encodeURIComponent(msg)}`);
   if (!(type in EVENT_TYPES)) fail("Pick an event type.");
   const name = String(formData.get("name") ?? "").trim().slice(0, 100);
   if (!name) fail("Give the event a name players will see.");
@@ -7266,7 +7265,7 @@ export const addVaultLevel = guardedAction("addVaultLevel", "owner", async (acce
   const top2_re = Number(formData.get("top2_re") ?? 0) || 0;
   const top3_re = Number(formData.get("top3_re") ?? 0) || 0;
   if (!level || !title)
-    redirect(`/community-goals?error=${encodeURIComponent("A level needs a number and a title.")}`);
+    refusedRedirect(`/community-goals?error=${encodeURIComponent("A level needs a number and a title.")}`);
   const { error } = await db
     .from("vault_levels")
     .insert({ level, energy_required, title, blurb, rewards, position, active: true, top1_re, top2_re, top3_re });
@@ -7337,7 +7336,7 @@ export const addStoryNode = guardedAction("addStoryNode", "owner", async (access
   const s = (k: string, max: number) => String(formData.get(k) ?? "").trim().slice(0, max);
   const title = s("title", 120);
   if (!title)
-    redirect(`/story?error=${encodeURIComponent("A node needs a title.")}`);
+    refusedRedirect(`/story?error=${encodeURIComponent("A node needs a title.")}`);
   const { error } = await db.from("story_nodes").insert({
     kind: s("kind", 20) || "chapter",
     seal: s("seal", 8),
@@ -7511,7 +7510,7 @@ export const removeShowNTellEntry = guardedAction("removeShowNTellEntry", "owner
 // earned and unspent, then spends the 220 px. Only ever their own account.
 export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "reviewer", async (access): Promise<void> => {
   const back = "/review/stats";
-  const fail = (message: string): never => redirect(`${back}?error=${encodeURIComponent(message)}`);
+  const fail = (message: string): never => refusedRedirect(`${back}?error=${encodeURIComponent(message)}`);
   const view = await getReviewGrantView(access.session.slackId);
   if (!view) return fail("No Pixl account found for you, log into Pixl once first.");
   if (!view.itemId) return fail("The food grant isn't in the shop yet.");
@@ -7525,7 +7524,7 @@ export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "r
   const result = (data ?? {}) as { ok?: boolean; error?: string; price?: number };
   if (!result.ok) {
     if (result.error === "insufficient") return fail(`Not enough pixels, the grant costs ${result.price ?? 220} px.`);
-    return fail("Couldn't claim it, try the shop instead.");
+    return redirect(`${back}?error=${encodeURIComponent("Couldn't claim it, try the shop instead.")}`);
   }
   revalidatePath(back);
   redirect(`${back}?ok=${encodeURIComponent("Food grant claimed, 220 px spent. The team will reach out about getting it to you.")}`);
