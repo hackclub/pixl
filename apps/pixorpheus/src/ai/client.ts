@@ -4,6 +4,42 @@ import { sanitizeAIOutput } from "./outputFilter.js";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
+/**
+ * Any OpenAI-compatible chat-completions endpoint works (Mistral, etc.).
+ * Defaults to OpenRouter so nothing changes unless PIXO_AI_BASE_URL is set.
+ * PIXO_AI_KEY wins over the legacy OPENROUTER_API_KEY.
+ */
+function aiUrl(): string {
+  return process.env.PIXO_AI_BASE_URL || OPENROUTER_URL;
+}
+function isOpenRouter(url: string): boolean {
+  try {
+    return new URL(url).hostname.endsWith("openrouter.ai");
+  } catch {
+    return false;
+  }
+}
+function aiKey(): string | undefined {
+  return process.env.PIXO_AI_KEY || process.env.OPENROUTER_API_KEY;
+}
+
+/**
+ * OpenRouter-only extras (plugins, cache_control blocks) make other
+ * providers reject the request, so for them flatten cached system blocks to
+ * plain strings and drop the plugins field.
+ */
+function portableBody<T extends Record<string, any>>(body: T): T {
+  const { plugins: _plugins, ...rest } = body as any;
+  if (Array.isArray(rest.messages)) {
+    rest.messages = rest.messages.map((m: any) =>
+      Array.isArray(m.content)
+        ? { role: m.role, content: m.content.map((c: any) => c.text ?? "").join("") }
+        : m,
+    );
+  }
+  return rest as T;
+}
+
 export const NO_CREDITS = "__NO_CREDITS__";
 export const RATE_LIMITED = "__RATE_LIMITED__";
 
@@ -15,12 +51,11 @@ export class AIError extends Error {
   }
 }
 
-function headers(openrouterKey: string) {
+function headers(key: string, openrouter: boolean) {
   return {
-    Authorization: `Bearer ${openrouterKey}`,
+    Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
-    "HTTP-Referer": "https://pixorpheus.app",
-    "X-Title": "Pixorpheus",
+    ...(openrouter ? { "HTTP-Referer": "https://pixorpheus.app", "X-Title": "Pixorpheus" } : {}),
   };
 }
 
@@ -39,9 +74,10 @@ async function postOpenRouter(
 ): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(OPENROUTER_URL, {
+    const url = aiUrl();
+    res = await fetch(url, {
       method: "POST",
-      headers: headers(openrouterKey),
+      headers: headers(openrouterKey, isOpenRouter(url)),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -62,7 +98,7 @@ async function postOpenRouter(
     // hard stop for callers) and log it unmistakably instead of retrying
     // silently as if it were a network blip.
     console.error(
-      `[openrouter] AUTH FAILED (${res.status}) - OPENROUTER_API_KEY is invalid or revoked, rotate it:`,
+      `[openrouter] AUTH FAILED (${res.status}) - AI API key (PIXO_AI_KEY / OPENROUTER_API_KEY) is invalid or revoked, rotate it:`,
       detail.slice(0, 200),
     );
     throw new AIError("auth failed", NO_CREDITS);
@@ -94,14 +130,20 @@ export async function aiCall(
   body: AIRequestBody,
   onDelta?: (accumulated: string) => void,
 ): Promise<AIResponse> {
-  const openrouterKey = process.env.OPENROUTER_API_KEY;
+  const openrouterKey = aiKey();
   if (!openrouterKey) throw new AIError("no credits", NO_CREDITS);
 
-  const orBody = {
-    provider: { sort: process.env.PIXO_PROVIDER_SORT || "latency" },
-    ...body,
-    model: process.env.PIXO_MODEL || "google/gemini-3.1-flash-lite",
-  };
+  const openrouter = isOpenRouter(aiUrl());
+  const orBody = openrouter
+    ? {
+        provider: { sort: process.env.PIXO_PROVIDER_SORT || "latency" },
+        ...body,
+        model: process.env.PIXO_MODEL || "google/gemini-3.1-flash-lite",
+      }
+    : {
+        ...portableBody(body),
+        model: process.env.PIXO_MODEL || "mistral-small-latest",
+      };
 
   if (!onDelta) {
     const res = await postOpenRouter(openrouterKey, orBody, 25000);

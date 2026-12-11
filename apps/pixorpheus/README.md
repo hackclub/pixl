@@ -344,6 +344,8 @@ Tables (`tickets`, `helpers`, `user_memory`, `user_personality`, `program_memory
 | `SLACK_USER_TOKEN` | User token (`xoxp-...`) for deleting macro messages in threads |
 | `DATABASE_URL` | Postgres connection string (shared with the other apps in this monorepo) |
 | `OPENROUTER_API_KEY` | OpenRouter API key (main AI + utility models) |
+| `PIXO_AI_KEY` | API key for the AI provider; takes priority over `OPENROUTER_API_KEY` |
+| `PIXO_AI_BASE_URL` | OpenAI-compatible chat-completions URL. Defaults to OpenRouter; e.g. `https://api.mistral.ai/v1/chat/completions`. For non-OpenRouter URLs `PIXO_MODEL` defaults to `mistral-small-latest` |
 | `PIXO_MODEL` | Overrides the default OpenRouter model (`google/gemini-3.1-flash-lite:nitro`) |
 | `BRAVE_SEARCH_KEY` | Brave Search API key (auto web search in replies) |
 | `PIXL_DOCS_URL` | Base URL of the Pixl docs pixo answers from (default `https://pixl.hackclub.com/docs`) |
