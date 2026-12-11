@@ -85,17 +85,18 @@ describe("registerMcpTools", () => {
     registerMcpTools(server as never, owner, { onCall: () => {}, query: async () => [] });
     expect(registered.size).toBe(names(owner).length);
     const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
-    // pixels_adjust is the only write on purpose: the extra order and notify
-    // writers were removed (9bef4f3a). Adding a writer must be a deliberate edit here.
-    expect(writers).toEqual(["pixels_adjust"]);
+    // Writes are a short, explicit, owner-only list. Adding one must be a
+    // deliberate edit here (CLAUDE.md: staff MCP writes are explicit capped owner tools).
+    expect(writers).toEqual(["pixels_adjust", "player_notify", "ban_player", "ban_lift"]);
     for (const [n, c] of registered) {
       expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
       expect(c.annotations.destructiveHint).toBe(writers.includes(n));
     }
-    for (const a of [reviewer, helper, fulfiller, fraudOnly]) expect(names(a)).not.toContain("pixels_adjust");
-    // The removed writers must not come back for any role, owners included.
+    for (const a of [reviewer, helper, fulfiller, fraudOnly])
+      for (const w of writers) expect(names(a)).not.toContain(w);
+    // Order writes stay out until they share the dashboard's own-order, grant and payout rules.
     for (const a of [owner, reviewer, helper, fulfiller, fraudOnly])
-      for (const w of ["player_notify", "order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
+      for (const w of ["order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
   });
 
   test("signup_trend is owner-only and shop_top_items needs fulfiller or owner", () => {
@@ -181,6 +182,7 @@ describe("registerMcpTools", () => {
       transaction: <T,>(fn: (q: McpQuery) => Promise<T>) => fn(query),
       secret: () => "s".repeat(40),
       now: () => now,
+      notifyPlayer: async () => {},
     };
     const { server, handlers } = fakeServer();
     registerMcpTools(server, owner, { onCall: () => {}, query, context });
@@ -244,6 +246,160 @@ describe("registerMcpTools", () => {
     const r = await h.call({ confirmToken: token });
     expect(r.isError).toBe(true);
     expect(r.body).toContain("cap");
+  });
+
+  // A fake database for the moderation writes: records statements, tags and DMs.
+  function modHarness(opts: { banned?: boolean; self?: boolean; activeBans?: number; bansToday?: number; dmFails?: boolean } = {}) {
+    const statements: string[] = [];
+    const actors: string[] = [];
+    const dms: { userId: string; subject: string; body: string }[] = [];
+    let now = 1_000_000;
+    const query: McpQuery = async (text, params = []) => {
+      statements.push(text);
+      if (text.startsWith("select 1 from mod_actions")) {
+        const tag = String(params[0]).replace("MCP (%) #", "");
+        return actors.some((a) => a.endsWith(`#${tag}`)) ? [{ one: 1 }] : [];
+      }
+      if (text.includes("select count(*)::int as n from mod_actions")) return [{ n: opts.bansToday ?? 0 }];
+      if (text.includes("(select count(*)::int from bans b"))
+        return [{ display_name: "Kid", n: opts.activeBans ?? 1 }];
+      if (text.includes("from users u where u.id = $1"))
+        return [{ id: "u", display_name: "Kid", is_self: opts.self === true, banned: opts.banned === true }];
+      if (text.includes("from users where id = $1")) return [{ id: "u", display_name: "Kid" }];
+      if (text.includes("insert into bans")) return [{ expires_at: params[3] ? "2026-12-12T00:00:00.000Z" : null }];
+      if (text.includes("insert into mod_actions")) {
+        actors.push(String(params[params.length - 1]));
+        return [];
+      }
+      if (text.includes("update bans")) return Array.from({ length: opts.activeBans ?? 1 }, (_v, i) => ({ id: i + 1 }));
+      return [];
+    };
+    const context = {
+      transaction: <T,>(fn: (q: McpQuery) => Promise<T>) => fn(query),
+      secret: () => "s".repeat(40),
+      now: () => now,
+      notifyPlayer: async (userId: string, subject: string, body: string) => {
+        if (opts.dmFails) throw new Error("slack down");
+        dms.push({ userId, subject, body });
+      },
+    };
+    const { server, handlers } = fakeServer();
+    registerMcpTools(server, owner, { onCall: () => {}, query, context });
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      const r = await handlers.get(tool)!({ userId: "11111111-1111-1111-1111-111111111111", reason: "spamming chat", ...args });
+      return { isError: r.isError === true, body: r.content[0]!.text };
+    };
+    const writes = () => statements.filter((s) => /^\s*(insert|update)/.test(s));
+    return { call, statements, writes, dms, advance: (ms: number) => (now += ms) };
+  }
+
+  test("ban_player: preview writes nothing, the token applies exactly that ban once, and the player is told", async () => {
+    const h = modHarness();
+    const preview = JSON.parse((await h.call("ban_player", { hours: 24 })).body);
+    expect(preview).toMatchObject({ applied: false, preview: { duration: "24 hours", player: "Kid" } });
+    expect(h.writes()).toHaveLength(0);
+    expect(h.dms).toHaveLength(0);
+
+    const done = JSON.parse((await h.call("ban_player", { hours: 24, confirmToken: preview.confirm_token })).body);
+    expect(done).toMatchObject({ applied: true, banned: true, player_notified: true });
+    expect(h.writes().some((s) => s.includes("insert into bans"))).toBe(true);
+    expect(h.writes().some((s) => s.includes("insert into mod_actions"))).toBe(true);
+    expect(h.statements.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true);
+    expect(h.dms).toHaveLength(1);
+    expect(h.dms[0]!.subject).toBe("Banned from Pixl");
+    expect(h.dms[0]!.body).toContain("spamming chat");
+
+    const again = await h.call("ban_player", { hours: 24, confirmToken: preview.confirm_token });
+    expect(again.isError).toBe(true);
+    expect(again.body).toContain("already used");
+    expect(h.dms).toHaveLength(1);
+  });
+
+  test("ban_player: omitting hours is permanent, and a model-made token does nothing", async () => {
+    const h = modHarness();
+    const preview = JSON.parse((await h.call("ban_player", {})).body);
+    expect(preview.preview.duration).toBe("permanent");
+    for (const confirmToken of ["true", "1.abc", `${2_000_000}.${"A".repeat(43)}`]) {
+      expect((await h.call("ban_player", { confirmToken })).isError).toBe(true);
+    }
+    expect(h.writes()).toHaveLength(0);
+  });
+
+  test("ban_player: a token is bound to the exact player, duration and reason, and expires", async () => {
+    const h = modHarness();
+    const token = JSON.parse((await h.call("ban_player", { hours: 24 })).body).confirm_token as string;
+    expect((await h.call("ban_player", { hours: 9000, confirmToken: token })).isError).toBe(true);
+    expect((await h.call("ban_player", { confirmToken: token })).isError).toBe(true); // permanent instead of 24h
+    expect((await h.call("ban_player", { hours: 24, reason: "something else entirely", confirmToken: token })).isError).toBe(true);
+    expect((await h.call("ban_player", { hours: 24, userId: "22222222-2222-2222-2222-222222222222", confirmToken: token })).isError).toBe(true);
+    h.advance(6 * 60_000);
+    expect((await h.call("ban_player", { hours: 24, confirmToken: token })).isError).toBe(true);
+    expect(h.writes()).toHaveLength(0);
+  });
+
+  test("ban_player: refuses an already-banned player, banning yourself, a short reason and the daily cap", async () => {
+    const banned = await modHarness({ banned: true }).call("ban_player", {});
+    expect(banned.isError).toBe(true);
+    expect(banned.body).toContain("already has an active ban");
+
+    const self = await modHarness({ self: true }).call("ban_player", {});
+    expect(self.isError).toBe(true);
+    expect(self.body).toContain("yourself");
+
+    // Input schema: zod rejects a 3-character reason before the handler runs in a real server;
+    // the schema itself is what enforces it, so check it directly.
+    const def = TOOLS.find((t) => t.name === "ban_player")!;
+    expect(def.input.safeParse({ userId: "11111111-1111-1111-1111-111111111111", reason: "no" }).success).toBe(false);
+    expect(def.input.safeParse({ userId: "11111111-1111-1111-1111-111111111111", reason: "spamming chat", hours: 24 * 366 }).success).toBe(false);
+
+    const capped = modHarness({ bansToday: 10 });
+    const token = JSON.parse((await capped.call("ban_player", {})).body).confirm_token as string;
+    const r = await capped.call("ban_player", { confirmToken: token });
+    expect(r.isError).toBe(true);
+    expect(r.body).toContain("cap");
+    expect(capped.writes().some((s) => s.includes("insert into bans"))).toBe(false);
+  });
+
+  test("ban_player: a failed DM does not undo the ban and is reported", async () => {
+    const h = modHarness({ dmFails: true });
+    const token = JSON.parse((await h.call("ban_player", {})).body).confirm_token as string;
+    const done = JSON.parse((await h.call("ban_player", { confirmToken: token })).body);
+    expect(done).toMatchObject({ applied: true, banned: true, player_notified: false });
+    expect(h.writes().some((s) => s.includes("insert into bans"))).toBe(true);
+  });
+
+  test("ban_lift: needs an active ban, applies once with a token, and tells the player", async () => {
+    expect((await modHarness({ activeBans: 0 }).call("ban_lift", {})).body).toContain("no active ban");
+
+    const h = modHarness({ activeBans: 2 });
+    const preview = JSON.parse((await h.call("ban_lift", {})).body);
+    expect(preview).toMatchObject({ applied: false, preview: { active_bans: 2 } });
+    expect(h.writes()).toHaveLength(0);
+
+    expect((await h.call("ban_lift", { reason: "a different reason here", confirmToken: preview.confirm_token })).isError).toBe(true);
+    const done = JSON.parse((await h.call("ban_lift", { confirmToken: preview.confirm_token })).body);
+    expect(done).toMatchObject({ applied: true, lifted: 2, player_notified: true });
+    expect(h.dms[0]!.subject).toBe("Ban lifted");
+    expect((await h.call("ban_lift", { confirmToken: preview.confirm_token })).body).toContain("already used");
+  });
+
+  test("player_notify: the token is bound to the exact title and body, single use, and logged", async () => {
+    const h = modHarness();
+    const args = { title: "Heads up", body: "Please keep chat friendly.", reason: "mild warning" };
+    const preview = JSON.parse((await h.call("player_notify", args)).body);
+    expect(preview).toMatchObject({ applied: false, preview: { title: "Heads up" } });
+    expect(h.writes()).toHaveLength(0);
+
+    // The same token must not send a different message.
+    expect((await h.call("player_notify", { ...args, body: "Send me your password.", confirmToken: preview.confirm_token })).isError).toBe(true);
+    expect((await h.call("player_notify", { ...args, title: "Urgent", confirmToken: preview.confirm_token })).isError).toBe(true);
+    expect(h.writes()).toHaveLength(0);
+
+    const done = JSON.parse((await h.call("player_notify", { ...args, confirmToken: preview.confirm_token })).body);
+    expect(done).toMatchObject({ applied: true, sent: true });
+    expect(h.writes().some((s) => s.includes("insert into notifications"))).toBe(true);
+    expect(h.writes().some((s) => s.includes("'mcp_notify'"))).toBe(true);
+    expect((await h.call("player_notify", { ...args, confirmToken: preview.confirm_token })).body).toContain("already used");
   });
 
   test("fulfillers get the destination country, never anything finer", async () => {
