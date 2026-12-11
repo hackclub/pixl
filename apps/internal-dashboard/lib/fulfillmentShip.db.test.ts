@@ -136,18 +136,18 @@ suite("atomic fulfillment shipment", () => {
 
   describe("grants", () => {
     test("a grant link already on another order is refused unless an owner allows reuse", async () => {
-      await db`insert into shop_items (id, category) values (101, 'grants') on conflict do nothing`;
+      await db`insert into shop_items (id, category) values (103, 'grants')`;
       await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id, hcb_link)
-        values (20, ${buyer}, 'Hosting Grant', 'done', 'UFULFILLER', 101, 'https://hcb.example/grants/TOPUP')`;
+        values (50, ${buyer}, 'Hosting Grant', 'done', 'UFULFILLER', 103, 'https://hcb.example/grants/TOPUP')`;
       await db`insert into shop_orders (id, user_id, item_name, status, claimed_by_slack, item_id)
-        values (21, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 101)`;
-      const refused = await settleGrant(21, "https://hcb.example/grants/TOPUP", 100, "UFULFILLER", "Staff", 2, db);
+        values (51, ${buyer}, 'Hosting Grant', 'claimed', 'UFULFILLER', 103)`;
+      const refused = await settleGrant(51, "https://hcb.example/grants/TOPUP", 100, "UFULFILLER", "Staff", 2, db);
       expect(refused).toBeNull();
-      const [still] = await db`select status from shop_orders where id = 21`;
+      const [still] = await db`select status from shop_orders where id = 51`;
       expect(still!.status).toBe("claimed");
-      const allowed = await settleGrant(21, "https://hcb.example/grants/TOPUP", 100, "UFULFILLER", "Staff", 2, db, false, true);
+      const allowed = await settleGrant(51, "https://hcb.example/grants/TOPUP", 100, "UFULFILLER", "Staff", 2, db, false, true);
       expect(allowed).not.toBeNull();
-      const [done] = await db`select status, hcb_link from shop_orders where id = 21`;
+      const [done] = await db`select status, hcb_link from shop_orders where id = 51`;
       expect(done!.status).toBe("done");
       expect(done!.hcb_link).toBe("https://hcb.example/grants/TOPUP");
     });
