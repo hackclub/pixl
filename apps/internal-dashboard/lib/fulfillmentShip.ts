@@ -134,6 +134,10 @@ export async function settleGrant(
   client: typeof sql = sql,
   // Owners may fulfil their own order; everyone else is refused below.
   allowOwnOrder = false,
+  // An owner may record a grant link that is already on another order, for a
+  // grant that was topped up for this one. The caller must have checked the
+  // role and logged it; the advisory lock below still serializes the write.
+  allowSharedLink = false,
 ): Promise<ShipmentResult | null> {
   if (!Number.isSafeInteger(orderId) || orderId <= 0 ||
       !Number.isSafeInteger(pixels) || pixels <= 0 ||
@@ -170,10 +174,10 @@ export async function settleGrant(
         and (${allowOwnOrder} or buyer.slack_id is distinct from ${fulfillerSlackId})
         and (o.is_grant or (not o.item_flow and exists (
           select 1 from shop_items i where i.id = o.item_id and i.category = 'grants')))
-        and not exists (
+        and (${allowSharedLink} or not exists (
           select 1 from shop_orders as used
           where used.id <> o.id
-            and (used.hcb_link = ${grantLink} or used.tracking = ${grantLink}))
+            and (used.hcb_link = ${grantLink} or used.tracking = ${grantLink})))
       returning o.user_id, o.item_name`;
     if (!sent.length) return null;
 

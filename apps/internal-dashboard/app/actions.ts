@@ -6223,13 +6223,14 @@ async function completeGrant(
   grantLink: string,
   actualCostUsd: number,
   fulfillerDm = true,
+  allowSharedLink = false,
 ): Promise<boolean> {
   // Store the canonical grant URL, so `/grants/<hash>/spending` and a query
   // string cannot both settle as if they were different grants.
   const canonicalGrantLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
   const settled = await settleGrant(
     order.id, canonicalGrantLink, actualCostUsd, access.session.slackId, actorName(access), GRANT_FULFILLMENT_PAYOUT_PIXELS,
-    undefined, access.isOwner,
+    undefined, access.isOwner, allowSharedLink,
   );
   if (!settled) {
     revalidatePath("/fulfillment");
@@ -6321,18 +6322,40 @@ export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, 
   // settleGrant refuses a link that is already on another order without saying
   // so; name that order here so the fulfiller knows which link to fix.
   const canonicalLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
+  const usedOn = new Set<number>();
   for (const col of ["hcb_link", "tracking"] as const) {
-    const { data: used } = await db.from("shop_orders").select("id").neq("id", id).eq(col, canonicalLink).limit(1);
-    if (used?.length) {
-      return refuse(`That HCB grant link is already recorded on order #${used[0]!.id}. Paste the link of the grant you sent for this order.`);
-    }
+    const { data: used } = await db.from("shop_orders").select("id").neq("id", id).eq(col, canonicalLink).limit(10);
+    for (const row of used ?? []) usedOn.add(Number(row.id));
+  }
+  // Owner-only override for a grant that was topped up for this order, so the
+  // same link legitimately sits on two orders. Never honoured for anyone else.
+  const reuseRequested = formData.get("allowSharedLink") === "1";
+  if (reuseRequested && !access.isOwner) {
+    return refuse("Only an owner can record a grant link that is already on another order.");
+  }
+  const reuse = reuseRequested && usedOn.size > 0;
+  if (usedOn.size > 0 && !reuse) {
+    const first = [...usedOn][0];
+    return refuse(
+      `That HCB grant link is already recorded on order #${first}. If it's the same grant topped up for this order, an owner can use "Send anyway (reused grant)"; otherwise paste the link of the grant you sent for this order.`,
+    );
   }
   const settled = await completeGrant(
     access,
     { id, user_id: order.user_id as string, item_name: order.item_name as string },
     grantLink,
     actualCostUsd,
+    true,
+    reuse,
   );
+  if (settled && reuse) {
+    await logOrderAction(
+      id,
+      "grant_link_reused",
+      `grant ${canonicalLink} also recorded on order${usedOn.size > 1 ? "s" : ""} ${[...usedOn].map((n) => `#${n}`).join(", ")}; owner override`,
+      actorName(access),
+    );
+  }
   if (!settled) return refuse("The grant could not be recorded (the order changed while you were sending). Reload and check its status.");
   redirect(`/fulfillment?mine=1&order=${id}`);
 });
