@@ -257,7 +257,7 @@ async function isProjectOwner(access: AdminAccess, ownerUserId: string): Promise
 }
 
 function denyProjectAction(back: string | null, message: string): never {
-  if (back) redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
+  if (back) refusedRedirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
   throw new Error(message);
 }
 
@@ -1110,13 +1110,13 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   // Queue scope (hardware-only / software-only reviewers), enforced here and
   // not only on the page.
   if (!queueAllows(access.reviewQueues, (current as { kind?: string | null }).kind ?? null))
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in your review queue.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in your review queue.")}`);
   // First pass: a project reserved for another reviewer can't be acted on
   // (owners exempt). The queue greys it out, this keeps a hand-made form post
   // from getting around it.
   if (stage === "shipped") {
     const gate = await firstPassAccess(projectId, access.session.slackId, access.canOpenFullQueue);
-    if (!gate.ok) redirect(`${back}?error=${encodeURIComponent(gate.message)}`);
+    if (!gate.ok) refusedRedirect(`${back}?error=${encodeURIComponent(gate.message)}`);
   }
   const own = await isOwnProject(access, current.user_id, projectId);
   const owner = await isProjectOwner(access, current.user_id);
@@ -1129,20 +1129,20 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     collaborator &&
     !(await hasSelfReviewException(access.session.slackId))
   )
-    redirect(`${back}?error=${encodeURIComponent("You can't first-pass your own project , another reviewer has to take it.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't first-pass your own project , another reviewer has to take it.")}`);
   if (stage === "second_review" && collaborator)
-    redirect(`${back}?error=${encodeURIComponent("You can't give the final verdict on a project you collaborate on.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't give the final verdict on a project you collaborate on.")}`);
   if (stage !== "shipped" && stage !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting review anymore.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting review anymore.")}`);
   // A ban leaves the status where it was (only banned_at is set), so without
   // this a banned project could be opened again and banned again, paying the
   // reviewer every time.
   if (current.banned_at)
-    redirect(`${back}?error=${encodeURIComponent("This project is already banned.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project is already banned.")}`);
   // The UI only mounts a form after an explicit claim, but enforce the same
   // rule at the action boundary so stale tabs/manual requests cannot bypass it.
   if (activeReviewClaim(current, Date.now(), REVIEW_LOCK_MS) !== access.session.slackId)
-    redirect(`${back}?error=${encodeURIComponent("Start reviewing first, or reclaim this project if your lock expired.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Start reviewing first, or reclaim this project if your lock expired.")}`);
   // A first-pass reviewer proposing a ban is a separate, older flow the fraud
   // triage redesign doesn't touch - it skips fraud triage entirely and goes
   // straight to a different canSecondPass reviewer confirming or overturning
@@ -1160,7 +1160,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
       proposedBy: String(current.first_pass_by ?? ""),
       actor: by,
     });
-    if (decision.kind === "deny") redirect(`${back}?error=${encodeURIComponent(decision.reason)}`);
+    if (decision.kind === "deny") refusedRedirect(`${back}?error=${encodeURIComponent(decision.reason)}`);
     rerouteToPipeline = decision.kind === "reroute_to_pipeline";
   } else if (stage === "second_review") {
     // A real approve/needs_changes/ban verdict at second_review is now the
@@ -1168,12 +1168,12 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     // triaged the project "not fraud" (Robert's fraud review), and only an owner
     // or a final reviewer (second_pass) gives it.
     if (current.second_pass_verdict !== "not_fraud")
-      redirect(`${back}?error=${encodeURIComponent("This still needs a fraud triage (Fraud / Not fraud) before a final verdict.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("This still needs a fraud triage (Fraud / Not fraud) before a final verdict.")}`);
     if (!access.isOwner && !access.canSecondPass)
-      redirect(`${back}?error=${encodeURIComponent("Only an owner or a final reviewer gives the final verdict, in Spot check.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Only an owner or a final reviewer gives the final verdict, in Spot check.")}`);
   }
   if (!note)
-    redirect(`${back}?error=${encodeURIComponent("Feedback is required for every verdict.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Feedback is required for every verdict.")}`);
 
   const claimedHours = await claimedHoursFor(projectId);
   const loggedHours = await claimedHoursFor(projectId, { raw: true });
@@ -1182,7 +1182,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   if (hoursRaw !== "") {
     const n = Number(hoursRaw);
     if (!Number.isFinite(n) || n < 0)
-      redirect(`${back}?error=${encodeURIComponent("Credited hours must be a number of 0 or more.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Credited hours must be a number of 0 or more.")}`);
     approvedHours = Math.min(Math.round(n * 10) / 10, claimedHours);
   }
 
@@ -1194,7 +1194,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   if (tierRaw !== "") {
     const t = Number(tierRaw);
     if (!Number.isInteger(t) || t < 1 || t > 4)
-      redirect(`${back}?error=${encodeURIComponent("Tier must be between 1 and 4.")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Tier must be between 1 and 4.")}`);
     const { data: cur } = await db
       .from("projects")
       .select("user_id, level, status, is_update")
@@ -1202,9 +1202,9 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
       .maybeSingle();
     if (cur && Number(cur.level) !== t) {
       if (mustPreserveApprovedProjectTerms(cur.status, cur.is_update))
-        redirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
+        refusedRedirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
       if (await isOwnProject(access, cur.user_id as string, projectId))
-        redirect(
+        refusedRedirect(
           `${back}?error=${encodeURIComponent("You can't change the tier of your own project.")}`,
         );
       const { data: graded, error: gradeError } = await db
@@ -1216,7 +1216,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
         .select("id")
         .maybeSingle();
       if (gradeError || !graded)
-        redirect(`${back}?error=${encodeURIComponent("Project review state changed. Please reopen the review.")}`);
+        refusedRedirect(`${back}?error=${encodeURIComponent("Project review state changed. Please reopen the review.")}`);
       await logModAction(
         cur.user_id as string,
         "project_level_changed",
@@ -1236,7 +1236,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   const auditSectionsRequired = verdict === "approved";
   const technicalFeatures = String(formData.get("technicalFeatures") ?? "").trim();
   if (auditSectionsRequired && technicalFeatures.length < TECHNICAL_FEATURES_MIN)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent(`Describe concrete technical features you checked (min ${TECHNICAL_FEATURES_MIN} characters).`)}`,
     );
   // Hours are only ever actually credited on an approve - needs_changes and
@@ -1246,15 +1246,15 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   const deflated = verdict === "approved" && approvedHours != null && approvedHours < claimedHours;
   const deflationReason = String(formData.get("deflationReason") ?? "").trim();
   if (deflated && !deflationReason)
-    redirect(`${back}?error=${encodeURIComponent("Explain why the credited hours were lowered.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Explain why the credited hours were lowered.")}`);
   const ageJustification = String(formData.get("ageJustification") ?? "").trim();
   if (verdict === "approved" && ageFlag && !ageJustification)
-    redirect(
+    refusedRedirect(
       `${back}?error=${encodeURIComponent("This submitter turns 19 between shipping and review , document that before deciding.")}`,
     );
   const notes = String(formData.get("notes") ?? "").trim();
   if (auditSectionsRequired && !notes)
-    redirect(`${back}?error=${encodeURIComponent("Additional notes are required.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Additional notes are required.")}`);
   formData.set(
     "auditNote",
     buildAuditNote({
@@ -1298,7 +1298,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
     const skipRobertForHardware = proposedKey === "approved" && (current as { kind?: string | null }).kind === "hardware";
     if (verdict === "approved") {
       const blackoutError = await applyBlackoutDecision({ projectId, formData, by, stage: "first_pass" });
-      if (blackoutError) redirect(`${back}?error=${encodeURIComponent(blackoutError)}`);
+      if (blackoutError) refusedRedirect(`${back}?error=${encodeURIComponent(blackoutError)}`);
     }
     const { data: project, error } = await db
       .from("projects")
@@ -1597,7 +1597,7 @@ export const reviewProject = guardedAction("reviewProject", "reviewer", async (a
   }
 
   const finalBlackoutError = await applyBlackoutDecision({ projectId, formData, by, stage: "final" });
-  if (finalBlackoutError) redirect(`${back}?error=${encodeURIComponent(finalBlackoutError)}`);
+  if (finalBlackoutError) refusedRedirect(`${back}?error=${encodeURIComponent(finalBlackoutError)}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -1980,9 +1980,9 @@ export const setProjectLevel = guardedAction("setProjectLevel", "reviewer", asyn
   if (!current) return;
   await authorizeProjectAction(access, projectId, back, { allowOwn: true });
   if (mustPreserveApprovedProjectTerms(current.status, current.is_update))
-    redirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Cannot regrade previously approved work during an update review.")}`);
   if (await isOwnProject(access, current.user_id, projectId))
-    redirect(`${back}?error=${encodeURIComponent("You can't change the level of a project you own or collaborate on.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You can't change the level of a project you own or collaborate on.")}`);
   if (Number(current.level) === level) {
     revalidatePath(back);
     redirect(back);
@@ -2021,7 +2021,7 @@ export const updateFundingAmount = guardedAction("updateFundingAmount", "reviewe
   if (!projectId) return;
   const raw = String(formData.get("fundingUsd") ?? "").trim();
   const amount = Math.min(Math.max(Number(raw) || 0, 0), 100000);
-  if (!Number.isFinite(amount)) redirect(`${back}?error=${encodeURIComponent("Funding amount must be a number.")}`);
+  if (!Number.isFinite(amount)) refusedRedirect(`${back}?error=${encodeURIComponent("Funding amount must be a number.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't change the funding of a project you own or collaborate on.",
   });
@@ -2033,7 +2033,7 @@ export const updateFundingAmount = guardedAction("updateFundingAmount", "reviewe
     .single();
   if (!current) return;
   if (!current.needs_funding)
-    redirect(`${back}?error=${encodeURIComponent("This project didn't request hardware funding.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project didn't request hardware funding.")}`);
 
   const { error } = await db.from("projects").update({ funding_usd: amount }).eq("id", projectId);
   if (error) {
@@ -2494,7 +2494,7 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canEditSubmission)
-    redirect(`${back}?error=${encodeURIComponent("You don't have permission to edit the submission.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("You don't have permission to edit the submission.")}`);
   await authorizeProjectAction(access, projectId, back, {
     ownMessage: "You can't edit the submission of a project you own or collaborate on.",
   });
@@ -2516,18 +2516,18 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
   const editedImage = formData.get("editedImage");
   if (editedImage instanceof File && editedImage.size > 0) {
     if (editedImage.size > 15_000_000)
-      redirect(`${back}?error=${encodeURIComponent("Image: file too large (max 15MB).")}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent("Image: file too large (max 15MB).")}`);
     try {
       edits.image_url = await uploadSubmissionImage(editedImage);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Image: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Image: ${(e as Error).message}`)}`);
     }
   }
   if (editedRepoUrl && editedRepoUrl !== current.repo_url) {
     try {
       await assertSafeExternalUrl(editedRepoUrl);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Repo URL: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Repo URL: ${(e as Error).message}`)}`);
     }
     edits.repo_url = editedRepoUrl;
   }
@@ -2535,12 +2535,12 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
     try {
       await assertSafeExternalUrl(editedDemoUrl);
     } catch (e) {
-      redirect(`${back}?error=${encodeURIComponent(`Demo URL: ${(e as Error).message}`)}`);
+      refusedRedirect(`${back}?error=${encodeURIComponent(`Demo URL: ${(e as Error).message}`)}`);
     }
     edits.demo_url = editedDemoUrl;
   }
   if (Object.keys(edits).length === 0)
-    redirect(`${back}?error=${encodeURIComponent("No changes to apply.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("No changes to apply.")}`);
 
   const { error } = await db.from("projects").update(edits).eq("id", projectId);
   if (error) {
@@ -2574,10 +2574,10 @@ export const sendBackToFirstPass = guardedAction("sendBackToFirstPass", "reviewe
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can send a project back to first pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can send a project back to first pass.")}`);
   await authorizeProjectAction(access, projectId, back);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("Say why you're sending this back to first pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Say why you're sending this back to first pass.")}`);
 
   const { data: current } = await db
     .from("projects")
@@ -2586,7 +2586,7 @@ export const sendBackToFirstPass = guardedAction("sendBackToFirstPass", "reviewe
     .single();
   if (!current) return;
   if (current.status !== "second_review")
-    redirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't awaiting a final pass.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2653,10 +2653,10 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
   const back = `/review/${projectId}`;
   if (!projectId) return;
   if (!access.canSecondPass)
-    redirect(`${back}?error=${encodeURIComponent("Only a final reviewer can unship a project.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Only a final reviewer can unship a project.")}`);
   await authorizeProjectAction(access, projectId, back);
   if (!reason)
-    redirect(`${back}?error=${encodeURIComponent("Say why you're unshipping this project.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("Say why you're unshipping this project.")}`);
 
   const { data: current } = await db
     .from("projects")
@@ -2665,7 +2665,7 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
     .single();
   if (!current) return;
   if (!(UNSHIPPABLE_STATUSES as readonly string[]).includes(current.status as string))
-    redirect(`${back}?error=${encodeURIComponent("This project isn't in second pass or fraud review.")}`);
+    refusedRedirect(`${back}?error=${encodeURIComponent("This project isn't in second pass or fraud review.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -2718,7 +2718,7 @@ export const unshipProject = guardedAction("unshipProject", "reviewer", async (a
 // Second pass now runs its own fraud checks (Telescreen) via the checklist
 // below, so there's no separate fraud stage left to skip.
 export const updateSecondPassChecklist = guardedAction("updateSecondPassChecklist", "reviewer", async (access, formData: FormData): Promise<void> => {
-  if (!access.canSecondPass) redirect(`/review?error=${encodeURIComponent("Only a final reviewer can update this.")}`);
+  if (!access.canSecondPass) refusedRedirect(`/review?error=${encodeURIComponent("Only a final reviewer can update this.")}`);
   const projectId = Number(formData.get("projectId") ?? 0);
   const field = String(formData.get("field") ?? "");
   const back = `/review/${projectId}`;
@@ -3590,11 +3590,11 @@ export const rejectProject = guardedAction("rejectProject", "owner", async (acce
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/projects/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to reject a project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to reject a project.")}`);
 
   const { data: target } = await db.from("projects").select("user_id").eq("id", projectId).single();
   if (target && (await isOwnProject(access, target.user_id, projectId)))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -3689,11 +3689,11 @@ export const banProject = guardedAction("banProject", "owner", async (access, fo
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/projects/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban a project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to ban a project.")}`);
 
   const { data: target } = await db.from("projects").select("user_id, banned_at").eq("id", projectId).single();
   if (target && (await isOwnProject(access, target.user_id, projectId)))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("You can't act on your own project.")}`);
 
   const reviewer = await reviewerLabel(access.session.slackId, access.session.name);
 
@@ -3769,7 +3769,7 @@ export const holdReview = guardedAction("holdReview", "reviewer", async (access,
   const returnTo = safeRedirectPath(formData.get("returnTo"), `/review/${projectId}`);
   if (!projectId) return;
   if (!reason)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to hold a review.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("A reason is required to hold a review.")}`);
   await authorizeProjectAction(access, projectId, returnTo, { allowOwn: true });
 
   // Don't overwrite another reviewer's active hold (owners may).
@@ -3782,7 +3782,7 @@ export const holdReview = guardedAction("holdReview", "reviewer", async (access,
   const currentHoldBy = (existing.hold_by as string | null) ?? null;
   const held = !!currentHoldBy && currentHoldBy.trim() !== "";
   if (!canSetHold({ held, holderSlackId: held ? slackIdFromActorName(currentHoldBy!) : "" }, access))
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Another reviewer already holds this review. Only they, or an owner, can change it.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Another reviewer already holds this review. Only they, or an owner, can change it.")}`);
 
   // Compare-and-swap on the hold we just checked, so a hold placed by someone
   // else in between isn't clobbered either.
@@ -3875,7 +3875,7 @@ export const releaseReviewHold = guardedAction("releaseReviewHold", "reviewer", 
 
   const setById = slackIdFromActorName(current.hold_by as string);
   if (!access.isOwner && setById !== access.session.slackId)
-    redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Only the reviewer who held this, or an admin, can release it.")}`);
+    refusedRedirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}error=${encodeURIComponent("Only the reviewer who held this, or an admin, can release it.")}`);
 
   const { data: project, error } = await db
     .from("projects")
@@ -6029,11 +6029,21 @@ function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
 
 // redirect() for a refused action: same navigation, but guardedAction audits
 // it as "denied" (with the reason) instead of "ok".
-function refusedRedirect(url: string, reason: string): never {
+function refusedRedirect(url: string, reason?: string): never {
+  // Redirects that carry ?error= already hold the reason; read it from there.
+  let why = reason;
+  if (why === undefined) {
+    const raw = /[?&]error=([^&#]*)/.exec(url)?.[1] ?? "";
+    try {
+      why = decodeURIComponent(raw);
+    } catch {
+      why = raw;
+    }
+  }
   try {
     redirect(url);
   } catch (e) {
-    throw markRefusal(e, reason);
+    throw markRefusal(e, why);
   }
   throw new Error("unreachable");
 }

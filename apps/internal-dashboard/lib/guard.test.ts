@@ -252,3 +252,25 @@ describe("refusal tagging", () => {
     expect(refusalReason(e)!.length).toBe(200);
   });
 });
+
+describe("review-flow refusals are audited as denied", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "app", "actions.ts"), "utf8");
+  const REVIEW_ACTIONS = [
+    "reviewProject", "setProjectLevel", "updateFundingAmount", "applySubmissionEdits",
+    "sendBackToFirstPass", "unshipProject", "updateSecondPassChecklist", "rejectProject",
+    "banProject", "holdReview", "releaseReviewHold",
+  ];
+  test("a refusal in a review action goes through refusedRedirect, not redirect", () => {
+    for (const name of REVIEW_ACTIONS) {
+      const start = src.indexOf(`export const ${name} = guardedAction(`);
+      expect(start).toBeGreaterThan(-1);
+      const next = src.indexOf("\nexport const ", start + 10);
+      const body = src.slice(start, next === -1 ? undefined : next);
+      for (const m of body.matchAll(/(?<![A-Za-z0-9_.])redirect\(/g)) {
+        const call = body.slice(m.index!, m.index! + 330).split(");")[0]!;
+        // Only a real save failure may still redirect with ?error= the old way.
+        if (call.includes("error=")) expect(call).toMatch(/Couldn't save|Failed to save/);
+      }
+    }
+  });
+});
