@@ -866,7 +866,7 @@ export const TOOLS: McpToolDef[] = [
     name: "project_full",
     title: "Project, every field",
     description:
-      "Every staff-visible field of one project, any status including archived, rejected and banned: flags and timestamps, verdict stages, assigned reviewer, AI pre-check status, repo/demo URLs, hours and its owner's player id. No review notes or AI text (use project_timeline for the notes written to the maker). " +
+      "Every staff-visible field of one project, any status including archived, rejected and banned: flags and timestamps, verdict stages, assigned reviewer, AI pre-check status, repo/demo URLs, hours and its owner's player id, plus a per-member breakdown (owner and accepted collaborators: each person's own Hackatime seconds, approved hours and the pixels credited to them for this project). No review notes or AI text (use project_timeline for the notes written to the maker). " +
       UNTRUSTED,
     requirement: "owner",
     input: z.object({ id: z.number().int().positive() }),
@@ -883,7 +883,34 @@ export const TOOLS: McpToolDef[] = [
       );
       const r = rows[0];
       if (!r) throw new McpToolError("No project with that id.");
+      // Group projects pay every member separately, each at their own approved
+      // hours, so the project-level approved_hours above is only the owner's.
+      const memberRows = await q(
+        `select m.user_id, u.display_name, m.role, m.hackatime_seconds, m.approved_hours, m.prior_approved_hours,
+                coalesce((select sum(t.amount) from pixel_transactions t
+                           where t.project_id = $1 and t.user_id = m.user_id
+                             and t.reason in ('project_approved', 'review_reverted')), 0) as pixels_credited
+           from (
+             select p.user_id, 'owner' as role, p.hackatime_seconds, p.approved_hours, p.prior_approved_hours, 0 as ord
+               from projects p where p.id = $1
+             union all
+             select c.user_id, 'collaborator', c.hackatime_seconds, c.approved_hours, c.prior_approved_hours, 1
+               from project_collaborators c where c.project_id = $1 and c.status = 'accepted'
+           ) m join users u on u.id = m.user_id
+          order by m.ord, u.display_name`,
+        [args.id],
+      );
+      const members = memberRows.map((m) => ({
+        player_id: String(m.user_id),
+        display_name: safeText(m.display_name, 80),
+        role: safeText(m.role, 16),
+        hackatime_seconds: m.hackatime_seconds === null ? null : finiteNumber(m.hackatime_seconds),
+        approved_hours: m.approved_hours === null ? null : finiteNumber(m.approved_hours),
+        prior_approved_hours: finiteNumber(m.prior_approved_hours),
+        pixels_credited: finiteNumber(m.pixels_credited),
+      }));
       return {
+        members,
         project: {
           ...toSafeProject(r, { includeDescription: true }),
           kind: safeText(r.kind, 16),

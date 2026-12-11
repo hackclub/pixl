@@ -66,7 +66,7 @@ role check on top.
 | `player_find` | owner | Players by display name or exact Slack id, with balance |
 | `player_detail` | owner | One player: projects, pixel ledger, moderation log, bans, orders |
 | `pixels_ledger` | owner | Recent pixel transactions, filterable by player |
-| `project_full` | owner | Every staff-visible project field, any status |
+| `project_full` | owner | Every staff-visible project field, any status, plus per-member hours and pixels credited |
 | `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then the confirm token) |
 | `player_notify` | owner, **writes** | In-game notification to one player (token bound to the exact text; 50 a day) |
 | `ban_player` | owner, **writes** | Temporary or permanent ban with a DM or email to the player (10 a day; refuses already-banned and yourself) |
