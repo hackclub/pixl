@@ -167,6 +167,7 @@ describe("registerMcpTools", () => {
     const query: McpQuery = async (text, params = []) => {
       statements.push(text);
       if (text.includes("from users")) return [{ id: "u", display_name: "Kid", pixels: opts.balance ?? 100 }];
+      if (text.includes("from shop_orders")) return [{ id: 7, item_name: "Bambu A1", price: 400 }];
       if (text.includes("sum(abs(amount))")) return [{ n: opts.usedToday ?? 0 }];
       if (text.includes("created_by like $1 and created_at")) {
         const pat = String(params[0]).replace("MCP (%) #", "").replace(" %", "");
@@ -238,6 +239,34 @@ describe("registerMcpTools", () => {
     const r = await h.call({ mode: "deduct", amount: 50 });
     expect(r.isError).toBe(true);
     expect(r.body).toContain("larger than the player's balance");
+  });
+
+  test("pixels_adjust: allowOverdraw needs a deduction, a long reason, and shows the consequence", async () => {
+    const h = pixelsHarness({ balance: 100 });
+    const big = { mode: "deduct", amount: 500, allowOverdraw: true };
+    expect((await h.call({ ...big, mode: "grant" })).body).toContain("only applies to a deduction");
+    expect((await h.call({ ...big, reason: "too short" })).body).toContain("at least 20 characters");
+
+    const reason = "Collaborator hours corrected from 72.9h to 64.9h";
+    const preview = JSON.parse((await h.call({ ...big, reason })).body);
+    expect(preview.preview).toMatchObject({
+      balance_after: -400,
+      shortfall: 400,
+      pending_orders_that_would_be_cancelled: [{ order_id: 7, item: "Bambu A1", price: 400 }],
+      estimated_debt_left: 0,
+    });
+    const done = JSON.parse((await h.call({ ...big, reason, confirmToken: preview.confirm_token })).body);
+    expect(done.applied).toBe(true);
+    expect(h.ledger.some((c) => c.includes("OVERDRAW"))).toBe(true);
+  });
+
+  test("pixels_adjust: an ordinary deduction token cannot be used to overdraw", async () => {
+    const h = pixelsHarness({ balance: 1000 });
+    const reason = "Collaborator hours corrected from 72.9h to 64.9h";
+    const token = JSON.parse((await h.call({ mode: "deduct", amount: 500, reason })).body).confirm_token as string;
+    const r = await h.call({ mode: "deduct", amount: 500, reason, allowOverdraw: true, confirmToken: token });
+    expect(r.isError).toBe(true);
+    expect(h.statements.some((s) => s.includes("adjust_user_pixels"))).toBe(false);
   });
 
   test("pixels_adjust: refuses past the daily cap", async () => {
