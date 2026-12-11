@@ -2,6 +2,7 @@ import { app, http } from "./slack/app.js";
 import { setBotIdentity } from "./slack/identity.js";
 import { loadMemory, loadPersonalityMemory } from "./memory/users.js";
 import { loadProgramMemory } from "./memory/program.js";
+import { getDocsPages } from "./ai/docs.js";
 import { loadStyleMemory } from "./memory/style.js";
 import { loadPendingPolls } from "./chat/polls.js";
 import { autoCloseOldTickets } from "./tickets/service.js";
@@ -42,6 +43,9 @@ import "./external/shopOrderAlertApi.js";
   await loadMemory();
   await loadPersonalityMemory();
   await loadProgramMemory();
+  // Warm the docs cache in the background so the first question after a
+  // restart does not wait on fetching every docs page.
+  getDocsPages().catch(() => {});
   await loadPendingPolls();
   await loadStyleMemory();
   autoCloseOldTickets().catch(() => {});

@@ -6,6 +6,7 @@
 // prompt, which would blow up the input token cost on every message.
 
 import axios from "axios";
+import { type DocPage, formatPages } from "./docsSelect.js";
 
 // Where the docs and FAQ live. Overridable per environment.
 const DOCS_URL = (process.env.PIXL_DOCS_URL ?? "https://pixl.hackclub.com/docs").replace(/\/+$/, "");
@@ -17,12 +18,13 @@ const DOCS_SEED = DOCS_URL + "/welcome/";
 // Re-fetch at most this often. Docs change rarely; a few hours is plenty.
 const TTL_MS = 6 * 60 * 60 * 1000;
 // Safety caps so the corpus (and the answer-call token cost) stays bounded.
-const MAX_PAGES = 20;
-const MAX_CORPUS_CHARS = 18000;
-const PER_PAGE_CHARS = 1400;
+const MAX_PAGES = 30;
+// Whole pages are kept (a question only ever sends the few relevant ones, see
+// docsSelect.ts), this just bounds one runaway page.
+const PER_PAGE_CHARS = 8000;
 
-let cache: { corpus: string; fetchedAt: number } | null = null;
-let inFlight: Promise<string> | null = null;
+let cache: { pages: DocPage[]; fetchedAt: number } | null = null;
+let inFlight: Promise<DocPage[]> | null = null;
 
 /** Strip an HTML document down to readable text. */
 function htmlToText(html: string): string {
@@ -108,63 +110,66 @@ function extractFaqPairs(rawHtml: string): string {
   return out.join("\n\n");
 }
 
-async function buildCorpus(): Promise<string> {
-  const chunks: string[] = [];
-  const seen = new Set<string>();
+async function buildPages(): Promise<DocPage[]> {
+  const pages: DocPage[] = [];
 
-  // 1. Landing FAQ first (its own Q/A pairs) so it's never crowded out by the
-  //    docs pages, which fill the rest of the budget.
+  // 1. Landing FAQ first (its own Q/A pairs).
   try {
     const faq = extractFaqPairs(await fetchText(LANDING_URL));
-    if (faq) chunks.push(`# Pixl FAQ (from the landing)\n${faq}`);
+    if (faq) pages.push({ title: "Pixl FAQ (from the landing)", text: faq });
   } catch {
     /* landing unreachable, docs cover the FAQ topics anyway */
   }
 
   // 2. Docs: seed from the welcome page (real content + full sidebar), then
-  //    fetch every page it links to.
+  //    fetch every page it links to, in parallel.
   try {
     const seedHtml = await fetchText(DOCS_SEED);
-    seen.add(DOCS_SEED);
     const seedText = htmlToText(mainContent(seedHtml)).slice(0, PER_PAGE_CHARS);
-    if (seedText.length > 40) chunks.push(`# ${DOCS_SEED}\n${seedText}`);
+    if (seedText.length > 40) pages.push({ title: DOCS_SEED, text: seedText });
 
-    for (const url of docPageLinks(seedHtml)) {
-      if (seen.has(url)) continue;
-      seen.add(url);
-      if (chunks.join("\n").length > MAX_CORPUS_CHARS) break;
-      try {
-        const text = htmlToText(mainContent(await fetchText(url))).slice(0, PER_PAGE_CHARS);
-        if (text.length > 40) chunks.push(`# ${url}\n${text}`);
-      } catch {
-        /* skip a page that fails */
-      }
-    }
+    const urls = docPageLinks(seedHtml).filter((u) => u !== DOCS_SEED);
+    const fetched = await Promise.all(
+      urls.map(async (url) => {
+        try {
+          const text = htmlToText(mainContent(await fetchText(url))).slice(0, PER_PAGE_CHARS);
+          return text.length > 40 ? { title: url, text } : null;
+        } catch {
+          return null; // skip a page that fails
+        }
+      }),
+    );
+    for (const f of fetched) if (f) pages.push(f);
   } catch {
     /* docs unreachable */
   }
 
-  return chunks.join("\n\n").slice(0, MAX_CORPUS_CHARS);
+  return pages;
 }
 
 /**
- * The cached docs+FAQ text. Fetched on first use and refreshed after TTL.
- * Concurrent callers share one in-flight fetch. Returns "" if everything was
+ * The cached docs+FAQ pages. Fetched on first use and refreshed after TTL.
+ * Concurrent callers share one in-flight fetch. Returns [] if everything was
  * unreachable (callers treat that as "no docs available").
  */
-export async function getDocsCorpus(): Promise<string> {
-  if (cache && Date.now() - cache.fetchedAt < TTL_MS) return cache.corpus;
+export async function getDocsPages(): Promise<DocPage[]> {
+  if (cache && Date.now() - cache.fetchedAt < TTL_MS) return cache.pages;
   if (inFlight) return inFlight;
   inFlight = (async () => {
     try {
-      const corpus = await buildCorpus();
-      if (corpus) cache = { corpus, fetchedAt: Date.now() };
-      return corpus || cache?.corpus || "";
+      const pages = await buildPages();
+      if (pages.length) cache = { pages, fetchedAt: Date.now() };
+      return pages.length ? pages : cache?.pages || [];
     } finally {
       inFlight = null;
     }
   })();
   return inFlight;
+}
+
+/** Everything as one string (kept for callers that want the whole corpus). */
+export async function getDocsCorpus(): Promise<string> {
+  return formatPages(await getDocsPages());
 }
 
 /** For ops/debugging: the doc URLs pixo pulls from. */

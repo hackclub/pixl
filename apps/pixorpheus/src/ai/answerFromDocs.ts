@@ -10,7 +10,8 @@
 
 import { aiPost } from "./client.js";
 import { sanitizeAIOutput } from "./outputFilter.js";
-import { getDocsCorpus } from "./docs.js";
+import { getDocsPages } from "./docs.js";
+import { formatPages, selectRelevant } from "./docsSelect.js";
 import { programMemory } from "../memory/program.js";
 import { db } from "../db/client.js";
 
@@ -108,7 +109,9 @@ export async function answerQuestion(
   const cached = await findCached(norm);
   if (cached) return { answer: cached, source: "cache" };
 
-  const corpus = await getDocsCorpus();
+  // Only the few pages that match this question, in full (cheaper and a lot
+  // more useful than a truncated slice of every page).
+  const corpus = formatPages(selectRelevant(await getDocsPages(), question));
   const facts = programMemory.length
     ? `\n\n=== REMEMBERED FACTS (from /pixl-remember, set by the support team) ===\n` +
       programMemory.map((f) => `- ${f}`).join("\n")
@@ -124,6 +127,7 @@ export async function answerQuestion(
           content:
             "You are pixo, the Pixl help bot. Answer the user's question using ONLY the Pixl docs and the remembered facts provided below, the remembered facts are hand-entered by the support team and take priority over the docs if they conflict. " +
             "Be concise, friendly and clear (casual lowercase is fine, no markdown headers, 1-4 sentences). " +
+            "Explain what the thing actually is and what it does for the player in practical terms (how to use it, what you get), skip world lore and flavour text unless the question is about the story. " +
             `If neither the docs nor the remembered facts contain the answer, reply with exactly ${NO_ANSWER} and nothing else. ` +
             "Never invent facts that aren't in the docs or the remembered facts. " +
             "This answer is always posted as a reply in the #pixl-help channel, where the user already is, never tell them to ask in #pixl-help or contact the support team, they're already talking to a helper thread there.\n\n=== PIXL DOCS ===\n" +
@@ -132,7 +136,7 @@ export async function answerQuestion(
         },
         { role: "user", content: question },
       ],
-      max_tokens: 220,
+      max_tokens: 180,
     });
     content = (res.data.choices?.[0]?.message?.content || "").trim();
   } catch {
