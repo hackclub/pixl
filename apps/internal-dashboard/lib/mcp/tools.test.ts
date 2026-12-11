@@ -472,6 +472,23 @@ describe("registerMcpTools", () => {
     }
   });
 
+  test("player_slack_id: owner-only, one player by id, well-formed ids only, audited without the id", async () => {
+    expect(names(reviewer)).not.toContain("player_slack_id");
+    expect(names(owner)).toContain("player_slack_id");
+    const { server, handlers } = fakeServer();
+    const rows: Record<string, unknown>[][] = [[{ id: "u", display_name: "Kid", slack_id: "U0ABCDEFG1" }], [{ id: "u", display_name: "Kid", slack_id: "junk <!channel>" }], []];
+    const audits: { target?: string }[] = [];
+    registerMcpTools(server, owner, { onCall: (e) => void audits.push(e as never), query: async () => rows.shift() ?? [] });
+    const call = async () => {
+      const r = await handlers.get("player_slack_id")!({ userId: "11111111-1111-1111-1111-111111111111" });
+      return { isError: r.isError === true, body: r.content[0]!.text };
+    };
+    expect(JSON.parse((await call()).body)).toMatchObject({ player: "Kid", slack_id: "U0ABCDEFG1" });
+    expect(JSON.parse((await call()).body)).toMatchObject({ slack_id: null });
+    expect((await call()).isError).toBe(true);
+    expect(JSON.stringify(audits)).not.toContain("U0ABCDEFG1");
+  });
+
   test("fulfillers get the destination country, never anything finer", async () => {
     const { server, handlers } = fakeServer();
     const row = {

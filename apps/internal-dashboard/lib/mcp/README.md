@@ -64,6 +64,7 @@ role check on top.
 | `project_timeline` | reviewer | A project's events in order: ships, verdicts and notes to the maker, pixel credits, journals |
 | `order_detail` | fulfiller | One order in full, with country, shop region and supplier links; no street address or buyer note |
 | `player_find` | owner | Players by display name or exact Slack id, with balance |
+| `player_slack_id` | owner | One player's Slack user id by player id (the only tool that returns one; audited without it) |
 | `player_detail` | owner | One player: projects, pixel ledger, moderation log, bans, orders |
 | `pixels_ledger` | owner | Recent pixel transactions, filterable by player |
 | `project_full` | owner | Every staff-visible project field, any status, plus per-member hours and pixels credited |
@@ -113,8 +114,9 @@ Owners satisfy every role gate, so they get all of the above.
    re-deriving them.
 3. Default-deny fields: build the response from an explicit allowlist through
    `safeText` and friends. No legal names, birthdays, ages, addresses, emails,
-   phones, player Slack ids, OAuth ids, tokens, review notes or AI review text,
-   **for any role, owners included**.
+   phones, OAuth ids, tokens, review notes or AI review text, **for any role,
+   owners included**. The one deliberate exception is `player_slack_id`
+   (owner-only, one player per call, never in search or list output).
 4. Player-authored text is untrusted: say so in the tool description.
 5. Audit targets are opaque ids only.
 6. Add the tool to `tools.test.ts` (visibility per role and a dirty-row test).

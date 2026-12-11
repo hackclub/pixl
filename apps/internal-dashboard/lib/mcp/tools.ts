@@ -47,10 +47,12 @@ import {
 //    satisfies its `requirement` (so tools/list shows exactly what a person
 //    may use), and it is checked again when the call arrives.
 // 2. Read-only and PII-free for EVERY role, owners included. Legal names,
-//    birthdays, ages, addresses, emails, phones, player Slack ids, OAuth ids,
-//    tokens, review notes and AI review text are never selected; each response
-//    is built from an explicit allowlist. Owners get more tools, not more
-//    personal data.
+//    birthdays, ages, addresses, emails, phones, OAuth ids, tokens, review
+//    notes and AI review text are never selected; each response is built from
+//    an explicit allowlist. Owners get more tools, not more personal data. The
+//    one exception is player_slack_id: a single player's Slack id (not
+//    sensitive on its own, public inside the workspace), owner-only, one
+//    player per call, never in bulk or search output, audited without the id.
 // 3. Player-authored text is untrusted. Tool descriptions say so, and
 //    safeText() strips control and bidi characters before it leaves.
 //
@@ -760,6 +762,30 @@ export const TOOLS: McpToolDef[] = [
           joined_at: isoOrNull(r.created_at),
           projects: finiteNumber(r.projects),
         })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_slack_id",
+    title: "A player's Slack id",
+    description:
+      "One player's Slack user id, by player id, so it can be used for Slack lookups or links. Owner-only, one player per call, and the only tool that returns a player Slack id; no other tool, list or search output includes it. " +
+      "Nothing else personal is returned, and the call is audited by player id only (the Slack id is never written to the audit log). To message the player, prefer player_dm, which needs no id.",
+    requirement: "owner",
+    input: z.object({ userId: uuidSchema }),
+    auditTarget: (a) => `user:${a.userId}`,
+    run: async (_a, args, q) => {
+      const rows = await q(`select id, display_name, slack_id from users where id = $1 limit 1`, [args.userId]);
+      const r = rows[0];
+      if (!r) throw new McpToolError("No player with that id.");
+      const raw = typeof r.slack_id === "string" ? r.slack_id.trim() : "";
+      // Only a well-formed Slack user id leaves; anything odd in the column does not.
+      const slackId = /^[UW][A-Z0-9]{6,20}$/.test(raw) ? raw : null;
+      return {
+        player: safeText(r.display_name, 80),
+        slack_id: slackId,
+        ...(slackId ? { dm_link: `https://slack.com/app_redirect?channel=${slackId}` } : { note: "This player has no Slack account linked." }),
       };
     },
   }),
