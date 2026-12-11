@@ -43,6 +43,7 @@ import {
   CountBadge,
   EmptyRow,
   EmptyState,
+  Flash,
   Field,
   Input,
   Icon,
@@ -174,11 +175,11 @@ async function FulfillerManager() {
 export default async function FulfillmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; mine?: string; q?: string; order?: string; elig?: string; verify?: string; sort?: string; page?: string }>;
+  searchParams: Promise<{ status?: string; mine?: string; q?: string; order?: string; elig?: string; verify?: string; sort?: string; page?: string; error?: string }>;
 }) {
   const access = await requirePage("fulfiller");
   const me = access.session.slackId;
-  const { status, mine, q, order: orderParam, elig, verify, sort, page } = await searchParams;
+  const { status, mine, q, order: orderParam, elig, verify, sort, page, error } = await searchParams;
   const pageNumber = Number(page ?? 1);
   const pageIndex = Number.isSafeInteger(pageNumber) && pageNumber > 0
     ? Math.min(pageNumber - 1, 10000) : 0;
@@ -600,6 +601,7 @@ export default async function FulfillmentPage({
             )}
           </section>
           <section className="fw-pane" aria-label="Selected request">
+            <Flash error={error?.slice(0, 300)} />
             {selected ? (
               <OrderDetail
                 key={selected.id}

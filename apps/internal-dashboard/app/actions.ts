@@ -72,6 +72,7 @@ import {
   ensureJournalShareToken,
   listUsedHcbGrantLinks,
 } from "@/lib/db";
+import { parseUsdAmount } from "@/lib/usdAmount";
 import { loadGrantExport, parseGrantScope } from "@/lib/grantExportData";
 import type { GrantExportRow } from "@/lib/grantExport";
 import {
@@ -6274,20 +6275,36 @@ async function completeGrant(
 export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, formData: FormData): Promise<void> => {
   const id = Number(formData.get("id") ?? 0);
   if (!Number.isSafeInteger(id) || id <= 0) return;
-  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
-  const actualCostUsd = Math.round(Number(formData.get("actualCostUsd") ?? NaN) * 100) / 100;
-  if (!grantLink || !isSafeUrl(grantLink) || !Number.isFinite(actualCostUsd) || actualCostUsd < 0) {
+  // Every refusal goes back to the order with a reason. A bare return resets
+  // the form and leaves the order Claimed with nothing on screen saying why.
+  const back = `/fulfillment?mine=1&order=${id}`;
+  const refuse = (message: string): never => {
     revalidatePath("/fulfillment");
-    return;
+    redirect(`${back}&error=${encodeURIComponent(message)}`);
+  };
+  const grantLink = String(formData.get("grantLink") ?? "").trim().slice(0, 300);
+  const actualCostUsd = parseUsdAmount(formData.get("actualCostUsd"));
+  if (!grantLink || !isSafeUrl(grantLink)) {
+    return refuse("Paste the HCB grant link (it starts with https://).");
   }
-  const { data: order } = await db
+  if (actualCostUsd === null) {
+    return refuse("The amount isn't a valid dollar figure. Use digits like 100.00.");
+  }
+  const { data: order, error: orderErr } = await db
     .from("shop_orders")
     .select("user_id, item_name, status, claimed_by_slack, item_id, is_grant, item_flow")
     .eq("id", id)
     .maybeSingle();
-  if (!order || order.status !== "claimed" || !ownsOrder(access, order.claimed_by_slack as string)) {
-    revalidatePath("/fulfillment");
-    return;
+  if (orderErr) {
+    console.error("sendGrant (load order)", orderErr.message);
+    return refuse("Couldn't load this order. Reload the page and try again.");
+  }
+  if (!order) return refuse("This order no longer exists.");
+  if (order.status !== "claimed") {
+    return refuse(`This order is ${order.status}, not claimed, so there is nothing to send. Reload the page.`);
+  }
+  if (!ownsOrder(access, order.claimed_by_slack as string)) {
+    return refuse("This order is claimed by someone else. Reassign it to yourself first.");
   }
   if (!(await orderIsGrant(order))) {
     throw new Error("This order isn't a grant. Convert it to a grant first, or use the item flow.");
@@ -6295,12 +6312,23 @@ export const sendGrant = guardedAction("sendGrant", "fulfiller", async (access, 
   if (isOwnOrder({ player_slack: await buyerSlackFor(order.user_id as string) }, access.session.slackId, access.isOwner)) {
     throw new Error("You can't fulfill your own shop order.");
   }
-  await completeGrant(
+  // settleGrant refuses a link that is already on another order without saying
+  // so; name that order here so the fulfiller knows which link to fix.
+  const canonicalLink = grantLinkFromId(grantHashFromLink(grantLink) ?? "") ?? grantLink;
+  for (const col of ["hcb_link", "tracking"] as const) {
+    const { data: used } = await db.from("shop_orders").select("id").neq("id", id).eq(col, canonicalLink).limit(1);
+    if (used?.length) {
+      return refuse(`That HCB grant link is already recorded on order #${used[0]!.id}. Paste the link of the grant you sent for this order.`);
+    }
+  }
+  const settled = await completeGrant(
     access,
     { id, user_id: order.user_id as string, item_name: order.item_name as string },
     grantLink,
     actualCostUsd,
   );
+  if (!settled) return refuse("The grant could not be recorded (the order changed while you were sending). Reload and check its status.");
+  redirect(`/fulfillment?mine=1&order=${id}`);
 });
 
 // Shared by the single-row Mark sent form and the HCB grants import. Returns a
