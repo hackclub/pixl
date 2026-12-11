@@ -120,7 +120,7 @@ import {
 } from "@/lib/reviewAccess";
 import { vaultDeleteFailure } from "@/lib/vaultDelete";
 import { safeRedirectPath, isSafeUrl } from "@/lib/safeUrl";
-import { markRefusal } from "@/lib/auditTarget";
+import { markFailure, markRefusal } from "@/lib/auditTarget";
 import { transferPixels } from "@/lib/pixelTransfer";
 import {
   guardedAction,
@@ -2038,7 +2038,7 @@ export const updateFundingAmount = guardedAction("updateFundingAmount", "reviewe
   const { error } = await db.from("projects").update({ funding_usd: amount }).eq("id", projectId);
   if (error) {
     console.error("updateFundingAmount failed", error.message);
-    redirect(`${back}?error=${encodeURIComponent("Couldn't save the funding amount.")}`);
+    failedRedirect(`${back}?error=${encodeURIComponent("Couldn't save the funding amount.")}`);
   }
   await logModAction(
     current.user_id,
@@ -2283,7 +2283,7 @@ export const submitHardwareToRobert = guardedAction("submitHardwareToRobert", "r
       })
       .eq("id", projectId)
       .eq("status", "fraud_review");
-    redirect(`${back}?error=${encodeURIComponent(`Robert did not accept it: ${after?.robert_error || "submission failed"}.`)}`);
+    failedRedirect(`${back}?error=${encodeURIComponent(`Robert did not accept it: ${after?.robert_error || "submission failed"}.`)}`);
   }
 
   await logModAction(project.user_id as string, "project_robert_submitted", `${project.name}: sent to Robert by hand`, by);
@@ -2353,7 +2353,7 @@ export const resendToRobert = guardedAction("resendToRobert", "reviewer", async 
     .maybeSingle();
   if (!after?.robert_project_id) {
     await db.from("projects").update({ ...old, status: "second_review" }).eq("id", projectId).eq("status", "fraud_review");
-    redirect(`${back}?error=${encodeURIComponent(`Robert did not accept it, the old review was kept: ${after?.robert_error || "submission failed"}.`)}`);
+    failedRedirect(`${back}?error=${encodeURIComponent(`Robert did not accept it, the old review was kept: ${after?.robert_error || "submission failed"}.`)}`);
   }
 
   await logModAction(project.user_id as string, "project_robert_resent", `${project.name}: Robert's review deleted and the project sent back to Robert`, by);
@@ -2545,7 +2545,7 @@ export const applySubmissionEdits = guardedAction("applySubmissionEdits", "revie
   const { error } = await db.from("projects").update(edits).eq("id", projectId);
   if (error) {
     console.error("applySubmissionEdits failed", error.message);
-    redirect(`${back}?error=${encodeURIComponent("Failed to save , try again.")}`);
+    failedRedirect(`${back}?error=${encodeURIComponent("Failed to save , try again.")}`);
   }
   await logModAction(
     current.user_id,
@@ -3215,7 +3215,7 @@ export const sendProjectToAirtable = guardedAction("sendProjectToAirtable", "own
 
   const result = await pushProjectToAirtable(projectId);
   if (!result.ok) {
-    redirect(`${back}?error=${encodeURIComponent(result.error ?? "Airtable push failed.")}`);
+    failedRedirect(`${back}?error=${encodeURIComponent(result.error ?? "Airtable push failed.")}`);
   }
 
   revalidatePath(back);
@@ -3236,7 +3236,7 @@ export const sendMissingToAirtable = guardedAction("sendMissingToAirtable", "own
     .is("banned_at", null)
     .is("rejected_at", null)
     .order("id", { ascending: true });
-  if (error) redirect(`/projects?error=${encodeURIComponent("Could not list the projects to send. Try again.")}`);
+  if (error) failedRedirect(`/projects?error=${encodeURIComponent("Could not list the projects to send. Try again.")}`);
   const missing = (rows ?? []).filter((r: { airtable_record_id: string | null }) => !r.airtable_record_id);
   const batch = missing.slice(0, AIRTABLE_BACKLOG_BATCH);
 
@@ -3259,7 +3259,8 @@ export const sendMissingToAirtable = guardedAction("sendMissingToAirtable", "own
   const summary = `Sent ${sent} project${sent === 1 ? "" : "s"} to Airtable. ${left} still without a row${
     failed.length ? `. Failed: ${failed.join(", ")}` : ""
   }.`;
-  redirect(failed.length ? `/projects?error=${encodeURIComponent(summary)}` : `/projects?ok=${encodeURIComponent(summary)}`);
+  if (failed.length) failedRedirect(`/projects?error=${encodeURIComponent(summary)}`);
+  redirect(`/projects?ok=${encodeURIComponent(summary)}`);
 });
 
 // Read the actual payout ledger, not a newly calculated hourly rate. A
@@ -3547,7 +3548,7 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
     sinceUnix,
   );
   if (newSeconds === null)
-    redirect(`${back}?error=${encodeURIComponent("Couldn't reach Hackatime, try again.")}`);
+    failedRedirect(`${back}?error=${encodeURIComponent("Couldn't reach Hackatime, try again.")}`);
   const currentSeconds = Number(project.hackatime_seconds) || 0;
   if (newSeconds <= currentSeconds)
     refusedRedirect(
@@ -3565,7 +3566,7 @@ export const extendHoursCutoff = guardedAction("extendHoursCutoff", "reviewer", 
     .eq("id", projectId);
   if (error) {
     console.error("extendHoursCutoff failed", error.message);
-    redirect(`${back}?error=${encodeURIComponent("Failed to save , try again.")}`);
+    failedRedirect(`${back}?error=${encodeURIComponent("Failed to save , try again.")}`);
   }
   await logModAction(
     project.user_id,
@@ -4699,7 +4700,7 @@ export const messageReviewer = guardedAction("team.messageReviewer", "owner", as
   const fail = (text: string): never => refusedRedirect(`${back}?error=${encodeURIComponent(text)}`);
   if (!(await getAdmin(slackId)) && !ownerSlackIds().includes(slackId)) fail("That person isn't on the review team.");
   const sent = await dmUser(slackId, `Message from ${access.session.name} on the Pixl team:\n\n${message}`);
-  if (!sent) redirect(`${back}?error=${encodeURIComponent("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.")}`);
+  if (!sent) failedRedirect(`${back}?error=${encodeURIComponent("The DM couldn't be sent (Slack or Pixo is unreachable). Nothing was delivered.")}`);
   redirect(`${back}?ok=${encodeURIComponent("Message sent.")}`);
 });
 
@@ -6027,10 +6028,12 @@ function ownsOrder(access: AdminAccess, claimedSlack: string): boolean {
   return claimedSlack === access.session.slackId;
 }
 
-// refusedRedirect() for a refused action: same navigation, but guardedAction audits
-// it as "denied" (with the reason) instead of "ok".
-function refusedRedirect(url: string, reason?: string): never {
-  // Redirects that carry ?error= already hold the reason; read it from there.
+// Redirect for an action that ends on a message. A refusal (validation,
+// permission, the order moved on) goes through refusedRedirect and a failure
+// (a save failed, an upstream was down) through failedRedirect, so
+// guardedAction audits them as "denied" and "error" instead of "ok". The
+// reason is read from the ?error= text unless given.
+function taggedRedirect(url: string, reason: string | undefined, tag: <T>(e: T, why: string) => T): never {
   let why = reason;
   if (why === undefined) {
     const raw = /[?&]error=([^&#]*)/.exec(url)?.[1] ?? "";
@@ -6043,9 +6046,17 @@ function refusedRedirect(url: string, reason?: string): never {
   try {
     redirect(url);
   } catch (e) {
-    throw markRefusal(e, why);
+    throw tag(e, why);
   }
   throw new Error("unreachable");
+}
+
+function refusedRedirect(url: string, reason?: string): never {
+  return taggedRedirect(url, reason, markRefusal);
+}
+
+function failedRedirect(url: string, reason?: string): never {
+  return taggedRedirect(url, reason, markFailure);
 }
 
 // Sends an order action's refusal back to the page with a reason. A bare
@@ -6862,14 +6873,14 @@ export const unfulfillOrder = guardedAction("unfulfillOrder", "owner", async (ac
 export const syncSlackAvatars = guardedAction("syncSlackAvatars", "owner", async (access): Promise<void> => {
   const avatars = await slackAvatars();
   if (avatars.size === 0)
-    redirect(`/players?error=${encodeURIComponent("Slack returned no profile photos , check SLACK_BOT_TOKEN.")}`);
+    failedRedirect(`/players?error=${encodeURIComponent("Slack returned no profile photos , check SLACK_BOT_TOKEN.")}`);
   const { data: users, error } = await db
     .from("users")
     .select("id, slack_id, avatar_url")
     .not("slack_id", "is", null);
   if (error) {
     console.error("syncSlackAvatars", error.message);
-    redirect(`/players?error=${encodeURIComponent("Couldn't load players.")}`);
+    failedRedirect(`/players?error=${encodeURIComponent("Couldn't load players.")}`);
   }
   let updated = 0;
   for (const u of users ?? []) {
@@ -6910,7 +6921,7 @@ export const addSidequest = guardedAction("addSidequest", "owner", async (access
   });
   if (error) {
     console.error("addSidequest", error.message);
-    redirect(`/sidequests?error=${encodeURIComponent("Couldn't save , is the sidequests migration applied?")}`);
+    failedRedirect(`/sidequests?error=${encodeURIComponent("Couldn't save , is the sidequests migration applied?")}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?created=1");
@@ -6948,7 +6959,7 @@ export const updateSidequest = guardedAction("updateSidequest", "owner", async (
     .eq("id", id);
   if (error) {
     console.error("updateSidequest", error.message);
-    redirect(`/sidequests?error=${encodeURIComponent("Couldn't save the changes.")}`);
+    failedRedirect(`/sidequests?error=${encodeURIComponent("Couldn't save the changes.")}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?saved=1");
@@ -6963,7 +6974,7 @@ export const deleteSidequest = guardedAction("deleteSidequest", "owner", async (
     if (error.code === "23503") {
       refusedRedirect(`/sidequests?error=${encodeURIComponent("Can't delete , a shipped project is still linked to this sidequest.")}`);
     }
-    redirect(`/sidequests?error=${encodeURIComponent("Couldn't delete the sidequest.")}`);
+    failedRedirect(`/sidequests?error=${encodeURIComponent("Couldn't delete the sidequest.")}`);
   }
   revalidatePath("/sidequests");
 });
@@ -7064,7 +7075,7 @@ export const addNpc = guardedAction("addNpc", "owner", async (access, formData: 
     .insert({ ...fields, created_by: actorName(access) });
   if (error) {
     console.error("addNpc", error.message);
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
+    failedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&created=npc");
@@ -7079,7 +7090,7 @@ export const updateNpc = guardedAction("updateNpc", "owner", async (access, form
   const { error } = await db.from("npcs").update(fields).eq("id", id);
   if (error) {
     console.error("updateNpc", error.message);
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
+    failedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent(npcError(error))}`);
   }
   revalidatePath("/sidequests");
   redirect("/sidequests?tab=npcs&saved=npc");
@@ -7102,7 +7113,7 @@ export const deleteNpc = guardedAction("deleteNpc", "owner", async (access, form
   const { error } = await db.from("npcs").delete().eq("id", id);
   if (error) {
     console.error("deleteNpc", error.message);
-    redirect(`/sidequests?tab=npcs&error=${encodeURIComponent("Couldn't delete the NPC.")}`);
+    failedRedirect(`/sidequests?tab=npcs&error=${encodeURIComponent("Couldn't delete the NPC.")}`);
   }
   revalidatePath("/sidequests");
 });
@@ -7271,7 +7282,7 @@ export const addVaultLevel = guardedAction("addVaultLevel", "owner", async (acce
     .insert({ level, energy_required, title, blurb, rewards, position, active: true, top1_re, top2_re, top3_re });
   if (error) {
     console.error("addVaultLevel", error.message);
-    redirect(`/community-goals?error=${encodeURIComponent("Couldn't save , is migration 0038 applied? (level must be unique)")}`);
+    failedRedirect(`/community-goals?error=${encodeURIComponent("Couldn't save , is migration 0038 applied? (level must be unique)")}`);
   }
   revalidatePath("/community-goals");
   redirect("/community-goals?saved=1");
@@ -7294,7 +7305,7 @@ export const updateVaultLevel = guardedAction("updateVaultLevel", "owner", async
   const { error } = await db.from("vault_levels").update(patch).eq("id", id);
   if (error) {
     console.error("updateVaultLevel", error.message);
-    redirect(`/community-goals?error=${encodeURIComponent("Couldn't update that level.")}`);
+    failedRedirect(`/community-goals?error=${encodeURIComponent("Couldn't update that level.")}`);
   }
   revalidatePath("/community-goals");
   redirect("/community-goals?saved=1");
@@ -7316,7 +7327,7 @@ export const closeVaultLevel = guardedAction("closeVaultLevel", "owner", async (
   if (!id) return;
   const result = await closeVaultChapter(id);
   revalidatePath("/community-goals");
-  if (!result.ok) redirect(`/community-goals?error=${encodeURIComponent(result.error)}`);
+  if (!result.ok) failedRedirect(`/community-goals?error=${encodeURIComponent(result.error)}`);
   redirect("/community-goals?saved=1");
 });
 
@@ -7327,7 +7338,7 @@ export const deleteVaultLevel = guardedAction("deleteVaultLevel", "owner", async
   const failure = vaultDeleteFailure(error);
   if (failure) {
     console.error("deleteVaultLevel", error?.message);
-    redirect(`/community-goals?error=${encodeURIComponent(failure)}`);
+    failedRedirect(`/community-goals?error=${encodeURIComponent(failure)}`);
   }
   revalidatePath("/community-goals");
 });
@@ -7350,7 +7361,7 @@ export const addStoryNode = guardedAction("addStoryNode", "owner", async (access
   });
   if (error) {
     console.error("addStoryNode", error.message);
-    redirect(`/story?error=${encodeURIComponent("Couldn't save , is migration 0040 applied?")}`);
+    failedRedirect(`/story?error=${encodeURIComponent("Couldn't save , is migration 0040 applied?")}`);
   }
   revalidatePath("/story");
   redirect("/story?saved=1");
@@ -7376,7 +7387,7 @@ export const updateStoryNode = guardedAction("updateStoryNode", "owner", async (
     .eq("id", id);
   if (error) {
     console.error("updateStoryNode", error.message);
-    redirect(`/story?error=${encodeURIComponent("Couldn't update that node.")}`);
+    failedRedirect(`/story?error=${encodeURIComponent("Couldn't update that node.")}`);
   }
   revalidatePath("/story");
   redirect("/story?saved=1");
@@ -7524,7 +7535,7 @@ export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "r
   const result = (data ?? {}) as { ok?: boolean; error?: string; price?: number };
   if (!result.ok) {
     if (result.error === "insufficient") return fail(`Not enough pixels, the grant costs ${result.price ?? 220} px.`);
-    return redirect(`${back}?error=${encodeURIComponent("Couldn't claim it, try the shop instead.")}`);
+    return failedRedirect(`${back}?error=${encodeURIComponent("Couldn't claim it, try the shop instead.")}`);
   }
   revalidatePath(back);
   redirect(`${back}?ok=${encodeURIComponent("Food grant claimed, 220 px spent. The team will reach out about getting it to you.")}`);
