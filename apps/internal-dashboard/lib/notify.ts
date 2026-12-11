@@ -21,9 +21,12 @@ async function sendEmail(to: string, subject: string, text: string): Promise<boo
   }
 }
 
+export type NotifyChannel = "slack" | "email" | "none";
+
 // Reach a player wherever we can: Slack DM (Pixorpheus) first, email as the
-// fallback when there's no slack_id or the DM fails. Never throws.
-export async function dmOrEmail(userId: string, subject: string, body: string): Promise<void> {
+// fallback when there's no slack_id or the DM fails. Never throws. Says which
+// channel carried it ("none" when neither did) without ever exposing the ids.
+export async function dmOrEmail(userId: string, subject: string, body: string): Promise<NotifyChannel> {
   const { data: user } = await db
     .from("users")
     .select("slack_id, email")
@@ -33,8 +36,9 @@ export async function dmOrEmail(userId: string, subject: string, body: string): 
   const email = (user?.email as string | null) ?? null;
 
   if (slackId && !DM_EXCLUDED_SLACK_IDS.has(slackId)) {
-    if (await dmUser(slackId, `<@${slackId}> ${subject}\n\n${body}`)) return;
+    if (await dmUser(slackId, `<@${slackId}> ${subject}\n\n${body}`)) return "slack";
     console.error("DM failed, trying email");
   }
-  if (email) await sendEmail(email, `Pixl , ${subject}`, body);
+  if (email && (await sendEmail(email, `Pixl , ${subject}`, body))) return "email";
+  return "none";
 }

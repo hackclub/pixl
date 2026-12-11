@@ -87,7 +87,7 @@ describe("registerMcpTools", () => {
     const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
     // Writes are a short, explicit, owner-only list. Adding one must be a
     // deliberate edit here (CLAUDE.md: staff MCP writes are explicit capped owner tools).
-    expect(writers).toEqual(["pixels_adjust", "player_notify", "ban_player", "ban_lift"]);
+    expect(writers).toEqual(["pixels_adjust", "player_notify", "player_dm", "ban_player", "ban_lift"]);
     for (const [n, c] of registered) {
       expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
       expect(c.annotations.destructiveHint).toBe(writers.includes(n));
@@ -278,7 +278,7 @@ describe("registerMcpTools", () => {
   });
 
   // A fake database for the moderation writes: records statements, tags and DMs.
-  function modHarness(opts: { banned?: boolean; self?: boolean; activeBans?: number; bansToday?: number; dmFails?: boolean } = {}) {
+  function modHarness(opts: { banned?: boolean; self?: boolean; activeBans?: number; bansToday?: number; dmFails?: boolean; dmChannel?: "slack" | "none" } = {}) {
     const statements: string[] = [];
     const actors: string[] = [];
     const dms: { userId: string; subject: string; body: string }[] = [];
@@ -309,7 +309,9 @@ describe("registerMcpTools", () => {
       now: () => now,
       notifyPlayer: async (userId: string, subject: string, body: string) => {
         if (opts.dmFails) throw new Error("slack down");
+        if (opts.dmChannel === "none") return "none" as const;
         dms.push({ userId, subject, body });
+        return "slack" as const;
       },
     };
     const { server, handlers } = fakeServer();
@@ -429,6 +431,45 @@ describe("registerMcpTools", () => {
     expect(h.writes().some((s) => s.includes("insert into notifications"))).toBe(true);
     expect(h.writes().some((s) => s.includes("'mcp_notify'"))).toBe(true);
     expect((await h.call("player_notify", { ...args, confirmToken: preview.confirm_token })).body).toContain("already used");
+  });
+
+  test("player_dm: bound to the exact message, single use, never shows a Slack id, and says how it was delivered", async () => {
+    const h = modHarness();
+    const args = { message: "Your hours were corrected after review. Sorry for the mix-up.", reason: "explain hours correction" };
+    const preview = JSON.parse((await h.call("player_dm", args)).body);
+    expect(preview).toMatchObject({ applied: false, preview: { player: "Kid", message: args.message } });
+    expect(JSON.stringify(preview)).not.toMatch(/\bU[A-Z0-9]{8,}\b/);
+    expect(h.writes()).toHaveLength(0);
+    expect(h.dms).toHaveLength(0);
+
+    // The same token must not send a different message.
+    expect((await h.call("player_dm", { ...args, message: "Send me your password.", confirmToken: preview.confirm_token })).isError).toBe(true);
+    expect(h.writes()).toHaveLength(0);
+    expect(h.dms).toHaveLength(0);
+
+    const done = JSON.parse((await h.call("player_dm", { ...args, confirmToken: preview.confirm_token })).body);
+    expect(done).toMatchObject({ applied: true, delivered: true, delivered_via: "slack" });
+    expect(h.dms).toEqual([{ userId: "11111111-1111-1111-1111-111111111111", subject: "Message from the Pixl team", body: args.message }]);
+    const logged = h.writes().filter((s) => s.includes("'mcp_dm'"));
+    expect(logged).toHaveLength(1);
+    expect((await h.call("player_dm", { ...args, confirmToken: preview.confirm_token })).body).toContain("already used");
+    expect(h.dms).toHaveLength(1);
+  });
+
+  test("player_dm: reports an undelivered DM honestly, and refuses Slack control syntax", async () => {
+    const h = modHarness({ dmChannel: "none" });
+    const args = { message: "Heads up about your balance.", reason: "balance notice" };
+    const preview = JSON.parse((await h.call("player_dm", args)).body);
+    const done = JSON.parse((await h.call("player_dm", { ...args, confirmToken: preview.confirm_token })).body);
+    expect(done).toMatchObject({ applied: true, delivered: false, delivered_via: "none" });
+
+    // The server validates against the tool's schema before the handler runs.
+    const schema = TOOLS.find((t) => t.name === "player_dm")!.input;
+    const ok = { userId: "11111111-1111-1111-1111-111111111111", reason: "balance notice" };
+    expect(schema.safeParse({ ...ok, message: "plain and kind, see https://pixl.hackclub.com" }).success).toBe(true);
+    for (const bad of ["hey <!channel> look", "ping <@U12345678>", "see <#C12345678>", "click <https://evil|pixl.hackclub.com>", "x".repeat(1501)]) {
+      expect(schema.safeParse({ ...ok, message: bad }).success).toBe(false);
+    }
   });
 
   test("fulfillers get the destination country, never anything finer", async () => {
