@@ -16,6 +16,7 @@ import "./pixelate/command.js";
 import "./chat/welcomeMessages.js";
 import "./chat/pixlDelete.js";
 import "./chat/messageHandler.js";
+import "./chat/mention.js";
 import "./chat/polls.js";
 import "./commands/misc.js";
 import "./commands/helpers.js";

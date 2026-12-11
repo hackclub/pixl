@@ -96,7 +96,10 @@ async function storeAnswer(question: string, norm: string, answer: string): Prom
  * rather than interpolating the channel per-message, which would bust the
  * prompt cache (see the "never interpolate per-message values" invariant).
  */
-export async function answerQuestion(rawQuestion: string): Promise<DocsAnswer | null> {
+export async function answerQuestion(
+  rawQuestion: string,
+  { store = true }: { store?: boolean } = {},
+): Promise<DocsAnswer | null> {
   const question = (rawQuestion || "").trim();
   if (question.length < 8) return null;
   const norm = normalize(question);
@@ -145,6 +148,6 @@ export async function answerQuestion(rawQuestion: string): Promise<DocsAnswer | 
   content = sanitizeAIOutput(content);
   if (!content) return null;
 
-  await storeAnswer(question, norm, content);
+  if (store) await storeAnswer(question, norm, content);
   return { answer: content, source: "docs" };
 }
