@@ -69,6 +69,7 @@ role check on top.
 | `project_full` | owner | Every staff-visible project field, any status, plus per-member hours and pixels credited |
 | `pixels_adjust` | owner, **writes** | Grant or deduct pixels (preview, then the confirm token). A deduction past the balance is refused unless `allowOverdraw: true` is set (20+ char reason, preview lists the pending orders it would cancel, token bound to the overdraw) |
 | `player_notify` | owner, **writes** | In-game notification to one player (token bound to the exact text; 50 a day) |
+| `player_dm` | owner, **writes** | Slack DM to one player by player id, via Pixo with email fallback; never accepts or returns a Slack id (token bound to the exact message; 20 a day; reports which channel delivered) |
 | `ban_player` | owner, **writes** | Temporary or permanent ban with a DM or email to the player (10 a day; refuses already-banned and yourself) |
 | `ban_lift` | owner, **writes** | Lift a player's active bans, with a DM or email |
 | `owner_audit_log` | owner | Recent audit rows (no IP, user agent or metadata) |
