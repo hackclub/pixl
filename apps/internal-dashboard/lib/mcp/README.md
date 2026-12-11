@@ -78,9 +78,11 @@ role check on top.
 | `review_stats` | owner | Reviewer throughput and weekly-minimum progress |
 | `referrals` | owner | Referral status and payouts |
 | `reports_open` | owner | Open player reports and violations |
-| `ship_trends` | any staff | Ships per day over the last N days |
+| `ship_trends` | any staff | Ships per day over the last N days; `basis: first` counts each project once, on its first ship |
 | `review_turnaround` | reviewer | Median/avg hours from ship to verdict |
-| `level_distribution` | owner | Player counts per level |
+| `level_distribution` | owner | Player counts per level, computed from lifetime RE |
+| `signup_trend` | owner | New players per day over the last N days |
+| `shop_top_items` | fulfiller | Most ordered shop items over the last N days |
 | `hackatime_by_type` | owner | Tracked hours by project type |
 | `bans_active` | owner | Currently active bans |
 | `violations_recent` | owner | Violation counts and recent entries |

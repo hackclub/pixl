@@ -98,6 +98,53 @@ describe("registerMcpTools", () => {
       for (const w of ["player_notify", "order_claim", "order_unclaim", "order_fulfill"]) expect(names(a)).not.toContain(w);
   });
 
+  test("signup_trend is owner-only and shop_top_items needs fulfiller or owner", () => {
+    expect(names(owner)).toEqual(expect.arrayContaining(["signup_trend", "shop_top_items"]));
+    expect(names(fulfiller)).toContain("shop_top_items");
+    expect(names(fulfiller)).not.toContain("signup_trend");
+    for (const a of [reviewer, helper, fraudOnly]) {
+      expect(names(a)).not.toContain("signup_trend");
+      expect(names(a)).not.toContain("shop_top_items");
+    }
+  });
+
+  test("ship_trends reads first_shipped_at only when basis is first", async () => {
+    const { server, handlers } = fakeServer();
+    const sql: string[] = [];
+    registerMcpTools(server, helper, { onCall: () => {}, query: async (t) => (sql.push(t), []) });
+    await handlers.get("ship_trends")!({});
+    await handlers.get("ship_trends")!({ basis: "first" });
+    expect(sql[0]).toContain("date_trunc('day', shipped_at)");
+    expect(sql[0]).not.toContain("first_shipped_at");
+    expect(sql[1]).toContain("date_trunc('day', first_shipped_at)");
+    const out = JSON.parse((await handlers.get("ship_trends")!({ basis: "first" })).content[0]!.text);
+    expect(out.basis).toBe("first");
+  });
+
+  test("a database failure shows its SQLSTATE to owners only, never the message", async () => {
+    const failing = async () => {
+      throw Object.assign(new Error("relation \"secret_table\" does not exist: select * from users"), { code: "42P01" });
+    };
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      const a = fakeServer();
+      registerMcpTools(a.server, owner, { onCall: () => {}, query: failing });
+      const ownerOut = await a.handlers.get("pixl_stats")!({});
+      expect(ownerOut.isError).toBe(true);
+      expect(ownerOut.content[0]!.text).toContain("(database error 42P01)");
+      expect(ownerOut.content[0]!.text).not.toContain("secret_table");
+
+      const b = fakeServer();
+      registerMcpTools(b.server, helper, { onCall: () => {}, query: failing });
+      const helperOut = await b.handlers.get("pixl_stats")!({});
+      expect(helperOut.content[0]!.text).not.toContain("42P01");
+      expect(helperOut.content[0]!.text).toContain("The tool failed.");
+    } finally {
+      console.error = quiet;
+    }
+  });
+
   test("a reviewer scoped to hardware cannot search software or later-stage projects", async () => {
     const { server, handlers } = fakeServer();
     const seen: unknown[][] = [];

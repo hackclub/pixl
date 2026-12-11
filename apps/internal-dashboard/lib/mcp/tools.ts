@@ -1457,19 +1457,26 @@ export const TOOLS: McpToolDef[] = [
   defineTool({
     name: "ship_trends",
     title: "Ship trends",
-    description: "Ships per day over the last N days, with kind and project type breakdowns. Aggregate only, no identities. " + NO_PII,
+    description:
+      "Ships per day over the last N days, with kind and project type breakdowns. basis \"current\" (default) counts each project's latest ship, which restarts on a reship and is cleared on unship; basis \"first\" counts each project once, on the day it was first shipped. Aggregate only, no identities. " +
+      NO_PII,
     requirement: "staff",
-    input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 14") }),
+    input: z.object({
+      days: z.number().int().min(1).max(90).optional().describe("1-90, default 14"),
+      basis: z.enum(["current", "first"]).optional().describe("current (default) or first ship"),
+    }),
     run: async (_a, args, q) => {
+      // Column name comes from this closed map, never from the caller.
+      const column = args.basis === "first" ? "first_shipped_at" : "shipped_at";
       const rows = await q(
-        `select date_trunc('day', shipped_at) as day, kind, project_type, count(*)::int as n
+        `select date_trunc('day', ${column}) as day, kind, project_type, count(*)::int as n
            from projects
-          where shipped_at >= now() - ($1::int * interval '1 day')
+          where ${column} >= now() - ($1::int * interval '1 day')
             and archived_at is null and rejected_at is null and banned_at is null
           group by 1,2,3 order by 1 desc`,
         [args.days ?? 14],
       );
-      return { days: args.days ?? 14, rows: rows.map((r) => ({ day: isoOrNull(r.day), kind: safeText(r.kind, 16), project_type: safeText(r.project_type, 32), count: finiteNumber(r.n) })) };
+      return { days: args.days ?? 14, basis: args.basis ?? "current", rows: rows.map((r) => ({ day: isoOrNull(r.day), kind: safeText(r.kind, 16), project_type: safeText(r.project_type, 32), count: finiteNumber(r.n) })) };
     },
   }),
 
@@ -1507,6 +1514,50 @@ export const TOOLS: McpToolDef[] = [
     input: noInput,
     run: async (_a, _args, q) => {
       return { levels: await loadLevelDistribution(q) };
+    },
+  }),
+
+  defineTool({
+    name: "signup_trend",
+    title: "Signups per day",
+    description: "New players per day over the last N days, newest first. Aggregate only, no identities. " + NO_PII,
+    requirement: "owner",
+    input: z.object({ days: z.number().int().min(1).max(180).optional().describe("1-180, default 30") }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select date_trunc('day', created_at) as day, count(*)::int as n
+           from users
+          where created_at >= now() - ($1::int * interval '1 day')
+          group by 1 order by 1 desc`,
+        [args.days ?? 30],
+      );
+      return { days: args.days ?? 30, rows: rows.map((r) => ({ day: isoOrNull(r.day), signups: finiteNumber(r.n) })) };
+    },
+  }),
+
+  defineTool({
+    name: "shop_top_items",
+    title: "Top shop items",
+    description:
+      "Most ordered shop items over the last N days (cancelled orders excluded): order count and total units per item, across all regions. Aggregate only, no buyers. " +
+      NO_PII,
+    requirement: "fulfiller",
+    input: z.object({
+      days: z.number().int().min(1).max(365).optional().describe("1-365, default 30"),
+      limit: z.number().int().min(1).max(50).optional().describe("1-50, default 15"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select item_name, count(*)::int as orders, coalesce(sum(quantity), 0)::int as units
+           from shop_orders
+          where created_at >= now() - ($1::int * interval '1 day') and status <> 'cancelled'
+          group by item_name order by units desc, orders desc, item_name limit $2`,
+        [args.days ?? 30, args.limit ?? 15],
+      );
+      return {
+        days: args.days ?? 30,
+        items: rows.map((r) => ({ item: safeText(r.item_name, 120), orders: finiteNumber(r.orders), units: Math.max(0, finiteNumber(r.units)) })),
+      };
     },
   }),
 
@@ -2133,7 +2184,11 @@ export function registerMcpTools(server: McpServer, access: AdminAccess, deps: R
           const code = typeof raw === "string" ? raw.slice(0, 8) : "unknown";
           console.error(`[mcp] ${tool.name} failed (${code})`);
           deps.onCall({ tool: tool.name, result: "error", target, error: code });
-          return errorResult("The tool failed. Try again; if it keeps failing, ask an owner to check the dashboard logs.");
+          // A five-character SQLSTATE (e.g. 42P01 = missing table) is safe to show
+          // an owner and turns "it failed" into a one-step diagnosis. Never the
+          // message: driver messages can echo query text.
+          const hint = access.isOwner && /^[0-9A-Z]{5}$/.test(code) ? ` (database error ${code})` : "";
+          return errorResult(`The tool failed${hint}. Try again; if it keeps failing, ask an owner to check the dashboard logs.`);
         }
       },
     );
