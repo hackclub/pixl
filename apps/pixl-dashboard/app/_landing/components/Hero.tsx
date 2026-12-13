@@ -52,7 +52,7 @@ export function Hero() {
   }, []);
 
   return (
-    <div className="relative h-screen">
+    <div className="relative min-h-screen">
       <video
         ref={videoRef}
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
@@ -76,7 +76,7 @@ export function Hero() {
         animate={{ opacity: 0 }}
         transition={{ duration: 1.2, ease: "easeOut" }}
       />
-      <div className="relative z-10 flex h-screen w-full items-center justify-center flex-col">
+      <div className="relative z-10 flex min-h-screen w-full items-center justify-center flex-col py-6">
         <div className="flex flex-col items-center px-4">
           <motion.div
             className={cn(
@@ -185,6 +185,18 @@ export function Hero() {
               {t.openDash}
             </motion.a>
             <Crew />
+            {/* In the flow (not absolute) so it can never sit on the credits or
+                the scroll hint; the bottom margin leaves the hint its own room. */}
+            {ended && (
+              <div
+                className="mt-6 mb-24 flex w-full max-w-6xl flex-wrap justify-center gap-x-10 gap-y-3 px-2 sm:mb-28 lg:justify-between"
+                style={{ textShadow: "0 2px 8px rgba(0,0,0,0.75)" }}
+              >
+                <Stat k="users" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
+                <Stat k="projectsShipped" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
+                <Stat k="hoursShipped" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
+              </div>
+            )}
           </motion.div>
         </div>
         <motion.div
@@ -193,11 +205,6 @@ export function Hero() {
           animate={{ opacity: 1 }}
           transition={{ duration: 0.8, delay: 1.4 }}
         >
-          <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 px-4" style={{ textShadow: "0 2px 6px rgba(0,0,0,0.7)" }}>
-            <Stat k="users" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
-            <Stat k="projectsShipped" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
-            <Stat k="hoursShipped" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
-          </div>
           <p
             className="font-pixel text-white text-sm sm:text-lg md:text-xl uppercase tracking-widest"
             style={{ textShadow: "0 2px 6px rgba(0,0,0,0.7)" }}
