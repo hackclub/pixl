@@ -76,7 +76,9 @@ export function Hero() {
         animate={{ opacity: 0 }}
         transition={{ duration: 1.2, ease: "easeOut" }}
       />
-      <div className="relative z-10 flex min-h-screen w-full items-center justify-center flex-col py-6">
+      {/* pb reserves the strip the scroll hint sits in, and min-h (not h) lets the
+          hero grow on short windows instead of stacking the credits on the hint. */}
+      <div className="relative z-10 flex min-h-screen w-full items-center justify-center flex-col pt-4 pb-20 sm:pb-24">
         <div className="flex flex-col items-center px-4">
           <motion.div
             className={cn(
@@ -95,7 +97,12 @@ export function Hero() {
             <p className="font-sans font-bold text-xs sm:text-sm leading-snug text-center text-black">
               {ended ? (
                 <>
-                  <span className="text-[#ec3750]">{e.heroTitle}</span> {e.heroBody}
+                  <span className="block text-[#ec3750]">{e.heroTitle}</span>
+                  <span className="mt-1.5 flex flex-wrap items-baseline justify-center gap-x-4 gap-y-1">
+                    <Stat k="users" numberClassName="text-lg sm:text-2xl text-black" labelClassName="text-[9px] sm:text-[11px] text-black/60" />
+                    <Stat k="projectsShipped" numberClassName="text-lg sm:text-2xl text-black" labelClassName="text-[9px] sm:text-[11px] text-black/60" />
+                    <Stat k="hoursShipped" numberClassName="text-lg sm:text-2xl text-black" labelClassName="text-[9px] sm:text-[11px] text-black/60" />
+                  </span>
                 </>
               ) : (
                 <>
@@ -185,18 +192,6 @@ export function Hero() {
               {t.openDash}
             </motion.a>
             <Crew />
-            {/* In the flow (not absolute) so it can never sit on the credits or
-                the scroll hint; the bottom margin leaves the hint its own room. */}
-            {ended && (
-              <div
-                className="mt-6 mb-24 flex w-full max-w-6xl flex-wrap justify-center gap-x-10 gap-y-3 px-2 sm:mb-28 lg:justify-between"
-                style={{ textShadow: "0 2px 8px rgba(0,0,0,0.75)" }}
-              >
-                <Stat k="users" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
-                <Stat k="projectsShipped" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
-                <Stat k="hoursShipped" numberClassName="text-4xl sm:text-5xl md:text-6xl text-white" labelClassName="text-xs sm:text-base text-white/85" />
-              </div>
-            )}
           </motion.div>
         </div>
         <motion.div
