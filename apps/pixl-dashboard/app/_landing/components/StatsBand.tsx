@@ -50,7 +50,7 @@ export function StatsBand() {
             viewport={{ once: true, amount: 0.3 }}
             transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: i * 0.08 }}
           >
-            <p className="font-pixel text-3xl leading-none text-[#ec3750] sm:text-4xl">{format(key, results)}</p>
+            <p className="font-sans text-3xl font-bold leading-none tabular-nums text-[#ec3750] sm:text-4xl">{format(key, results)}</p>
             <p className="mt-2 font-sans text-[11px] font-bold uppercase tracking-wide text-black/60 sm:text-xs">
               {t.labels[key]}
             </p>
