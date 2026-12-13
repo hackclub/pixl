@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useLocale } from "./LocaleProvider";
 import { Crew } from "./Crew";
+import { Stat } from "./StatsBand";
 import { useEnded } from "./EndedProvider";
 import { config } from "@/app/_generated/config";
 import { cn } from "@/lib/cn";
@@ -192,6 +193,11 @@ export function Hero() {
           animate={{ opacity: 1 }}
           transition={{ duration: 0.8, delay: 1.4 }}
         >
+          <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 px-4" style={{ textShadow: "0 2px 6px rgba(0,0,0,0.7)" }}>
+            <Stat k="users" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
+            <Stat k="projectsShipped" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
+            <Stat k="hoursShipped" numberClassName="text-xl sm:text-3xl text-white" labelClassName="text-[10px] sm:text-sm text-white/80" />
+          </div>
           <p
             className="font-pixel text-white text-sm sm:text-lg md:text-xl uppercase tracking-widest"
             style={{ textShadow: "0 2px 6px rgba(0,0,0,0.7)" }}

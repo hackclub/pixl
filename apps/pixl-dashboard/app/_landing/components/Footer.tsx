@@ -2,6 +2,7 @@
 import { motion } from "framer-motion";
 import { phantomUrl } from "@/lib/phantom";
 import { useLocale } from "./LocaleProvider";
+import { Stat } from "./StatsBand";
 
 const container = {
   hidden: {},
@@ -163,6 +164,14 @@ export function Footer() {
           ))}
         </div>
       </motion.div>
+
+      <div className="mt-8 flex flex-wrap justify-center gap-x-8 gap-y-2">
+        <Stat k="users" />
+        <Stat k="projectsCreated" />
+        <Stat k="projectsShipped" />
+        <Stat k="hoursShipped" />
+        <Stat k="rewardsUsd" />
+      </div>
 
       <motion.div
         className="mt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-black/40 text-sm border-t-2 border-black/10 pt-6"

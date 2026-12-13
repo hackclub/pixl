@@ -14,50 +14,32 @@ function useFormat() {
   return (key: StatKey, results: Results) => (key === "rewardsUsd" ? usd.format(results[key]) : num.format(results[key]));
 }
 
-const ORDER: StatKey[] = ["users", "projectsCreated", "projectsShipped", "hoursShipped", "rewardsUsd"];
-
 /**
- * "Pixl by the numbers": all five totals as cards. Renders nothing until the
- * program has ended and the numbers have loaded, so before the deadline the
- * landing page is exactly what it always was.
+ * One raw total: the number in the shop's number style with its localized
+ * label beside it, no box. Drop it anywhere on the landing page. Renders
+ * nothing until the program has ended and the numbers have loaded, so before
+ * the deadline the page is exactly what it always was.
  */
-export function StatsBand() {
+export function Stat({
+  k,
+  className,
+  numberClassName = "text-2xl sm:text-3xl text-[#ec3750]",
+  labelClassName = "text-xs sm:text-sm text-black/60",
+}: {
+  k: StatKey;
+  className?: string;
+  numberClassName?: string;
+  labelClassName?: string;
+}) {
   const { ended, results } = useEnded();
   const { dict } = useLocale();
   const format = useFormat();
   if (!ended || !results) return null;
-  const t = dict.ended;
-
   return (
-    <section className="my-16 px-4 md:px-8 flex flex-col items-center gap-8" id="numbers">
-      <motion.h2
-        className="text-5xl md:text-6xl text-center"
-        initial={{ opacity: 0, y: 24 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.5 }}
-        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-      >
-        {t.bandTitle}
-      </motion.h2>
-      <div className="grid w-full max-w-5xl grid-cols-2 gap-4 lg:grid-cols-5">
-        {ORDER.map((key, i) => (
-          <motion.div
-            key={key}
-            className="border-2 border-black bg-[#fffaf7] px-3 py-5 text-center"
-            style={{ boxShadow: "4px 4px 0px #000" }}
-            initial={{ opacity: 0, y: 24 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.3 }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: i * 0.08 }}
-          >
-            <p className="font-sans text-3xl font-bold leading-none tabular-nums text-[#ec3750] sm:text-4xl">{format(key, results)}</p>
-            <p className="mt-2 font-sans text-[11px] font-bold uppercase tracking-wide text-black/60 sm:text-xs">
-              {t.labels[key]}
-            </p>
-          </motion.div>
-        ))}
-      </div>
-    </section>
+    <span className={`inline-flex items-baseline gap-2 ${className ?? ""}`}>
+      <span className={`font-sans font-bold leading-none tabular-nums ${numberClassName}`}>{format(k, results)}</span>
+      <span className={`font-sans font-bold uppercase tracking-wide ${labelClassName}`}>{dict.ended.labels[k]}</span>
+    </span>
   );
 }
 
@@ -76,8 +58,7 @@ export function EndedLine({ line }: { line: "shopLine" | "questLine" }) {
   );
   return (
     <motion.p
-      className="mt-4 inline-block border-2 border-black bg-[#ff8c37] px-4 py-2 font-pixel text-sm text-white md:text-base"
-      style={{ boxShadow: "4px 4px 0px #000" }}
+      className="mt-4 font-sans text-lg font-bold tabular-nums text-[#ec3750] md:text-2xl"
       initial={{ opacity: 0, y: 12 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true }}

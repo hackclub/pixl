@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useRef } from "react";
 import { useLocale } from "./LocaleProvider";
+import { Stat } from "./StatsBand";
 
 const videos = [
   "/step-1.mp4",
@@ -122,6 +123,11 @@ export function WTFISTHIS() {
       >
         {t.body}
       </motion.p>
+
+      <div className="flex flex-wrap justify-center gap-x-12 gap-y-4">
+        <Stat k="projectsShipped" className="flex-col !items-center gap-1" numberClassName="text-6xl md:text-8xl text-[#ec3750]" labelClassName="text-sm md:text-base text-black/60" />
+        <Stat k="hoursShipped" className="flex-col !items-center gap-1" numberClassName="text-6xl md:text-8xl text-[#ff8c37]" labelClassName="text-sm md:text-base text-black/60" />
+      </div>
 
       <motion.div
         className="grid grid-cols-2 md:grid-cols-3 gap-4 md:gap-15 w-full max-w-7xl"
