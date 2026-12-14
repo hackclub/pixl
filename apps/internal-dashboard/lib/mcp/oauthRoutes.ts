@@ -38,6 +38,20 @@ export function mcpWwwAuthenticate(req: Request): string {
     : `Bearer realm="pixl-mcp"`;
 }
 
+// RFC 9728 protected-resource metadata, served at both
+// /.well-known/oauth-protected-resource and the path-inserted
+// /.well-known/oauth-protected-resource/api/mcp.
+export function protectedResourceResponse(req: Request): Response {
+  const base = baseUrl(req);
+  if (!base) return Response.json({ error: "server_error" }, { status: 500, headers: noStore });
+  return Response.json({
+    resource: `${base}/api/mcp`,
+    authorization_servers: [base],
+    bearer_methods_supported: ["header"],
+    resource_name: "Pixl staff MCP",
+  });
+}
+
 export const noStore = { "cache-control": "no-store", pragma: "no-cache" } as const;
 
 export function oauthError(error: string, description: string, status = 400): Response {

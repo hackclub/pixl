@@ -1,5 +1,7 @@
 import { audit } from "@/lib/audit";
+import { clientIp } from "@/lib/auditTarget";
 import { accessFor } from "@/lib/guard";
+import { createKeyLimiter } from "@/lib/mcp/auth";
 import {
   codeMatches,
   hashCode,
@@ -17,7 +19,24 @@ import { consumeCode, findClient, findCode } from "@/lib/mcp/oauthStore";
 // lost their role between approving and exchanging gets nothing.
 export const dynamic = "force-dynamic";
 
+// Unauthenticated exchange attempts are rate-limited per client IP (plus a
+// high global ceiling), like registration: a legitimate exchange is one
+// request per Connect, and this bounds both DB lookups from junk requests
+// and verifier guesses against a leaked code inside its 60s window. Like
+// the app's other limiters these buckets are per-process; the ingress
+// shield remains the flood bound across instances. The IP key relies on
+// the same single trusted ingress hop as audit logging (lib/auditTarget.ts).
+const perIpTokenLimiter = createKeyLimiter(30, 60_000);
+const globalTokenLimiter = createKeyLimiter(600, 60_000);
+
 export async function POST(req: Request): Promise<Response> {
+  const ip = clientIp((n) => req.headers.get(n)) ?? "unknown";
+  if (!perIpTokenLimiter(ip) || !globalTokenLimiter("all")) {
+    return Response.json(
+      { error: "rate_limited", error_description: "Too many token requests. Try again later." },
+      { status: 429, headers: { ...noStore, "retry-after": "60" } },
+    );
+  }
   let form: URLSearchParams;
   try {
     form = new URLSearchParams(await req.text());

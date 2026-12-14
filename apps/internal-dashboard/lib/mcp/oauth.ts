@@ -62,7 +62,10 @@ export function isTrustedClientRedirect(uri: string): boolean {
 // redirect hosts above plus loopback on any port, nothing else.
 export const REDIRECT_FORM_ACTION_SOURCES = [
   "'self'",
-  ...TRUSTED_CLIENT_HOSTS.map((h) => `https://${h}`),
+  // Any port, matching isTrustedClientRedirect (which checks hostname only):
+  // a host source without a port is not guaranteed to match a redirect to a
+  // non-default port in Chrome.
+  ...TRUSTED_CLIENT_HOSTS.map((h) => `https://${h}:*`),
   "http://localhost:*",
   "http://127.0.0.1:*",
   "http://[::1]:*",

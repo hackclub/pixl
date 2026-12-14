@@ -10,7 +10,6 @@ import {
   isTrustedClientRedirect,
   newCode,
   parseAuthorizeParams,
-  REDIRECT_FORM_ACTION_SOURCES,
   redirectWith,
   validateRedirectUri,
   safeEqual,
@@ -32,20 +31,17 @@ function page(title: string, body: string, status = 200): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Pixl</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#111}h1{font-size:1.4rem}button{font:inherit;padding:.6rem 1.1rem;border-radius:.4rem;border:1px solid #111;background:#111;color:#fff;cursor:pointer}button.secondary{background:#fff;color:#111}.muted{color:#555;font-size:.9rem}</style>
 </head><body>${body}</body></html>`;
+  // No Content-Security-Policy header here: Next replaces a route handler's
+  // same-named header with the next.config.ts one for this path, so a policy
+  // set here would silently never be sent. The config entry for
+  // /oauth/authorize is the single, authoritative CSP for every response
+  // from this route, consent page and POST redirect alike.
   return new Response(html, {
     status,
     headers: {
       ...noStore,
       "content-type": "text/html; charset=utf-8",
       "x-frame-options": "DENY",
-      // form-action must name the trusted redirect hosts (Claude, loopback):
-      // Chrome applies this page's form-action to the redirect following the
-      // consent POST, so 'self' alone would block Allow from ever returning
-      // to the client. See REDIRECT_FORM_ACTION_SOURCES. The consent POST's
-      // own response carries the next.config.ts CSP for /oauth/authorize
-      // instead of this page's, so that config entry repeats the same
-      // exemption for the redirect response itself.
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${REDIRECT_FORM_ACTION_SOURCES}; frame-ancestors 'none'; base-uri 'none'`,
     },
   });
 }

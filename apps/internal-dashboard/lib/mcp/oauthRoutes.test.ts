@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { baseUrl, configuredBaseUrl, mcpWwwAuthenticate } from "./oauthRoutes";
+import { baseUrl, configuredBaseUrl, mcpWwwAuthenticate, protectedResourceResponse } from "./oauthRoutes";
 
 const saved = process.env.BASE_URL;
 
@@ -29,6 +29,24 @@ describe("baseUrl", () => {
     process.env.BASE_URL = "not a url";
     expect(configuredBaseUrl()).toBeNull();
     expect(baseUrl(req())).toBe("https://dash.example");
+  });
+});
+
+describe("protectedResourceResponse", () => {
+  test("serves the RFC 9728 metadata for the configured base", async () => {
+    process.env.BASE_URL = "https://dash.example";
+    const res = protectedResourceResponse(req());
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      resource: "https://dash.example/api/mcp",
+      authorization_servers: ["https://dash.example"],
+    });
+  });
+
+  test("falls back to the request origin when BASE_URL is unset", async () => {
+    delete process.env.BASE_URL;
+    const res = protectedResourceResponse(req());
+    await expect(res.json()).resolves.toMatchObject({ resource: "https://dash.example/api/mcp" });
   });
 });
 

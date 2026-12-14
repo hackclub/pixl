@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
 // Registrations are cheap to spam and the table only grows, so they are
 // rate-limited per client IP: one caller exhausting its budget must not lock
 // out Connect for everyone else. A separate, much higher global ceiling
-// still bounds how fast the table can grow overall.
+// still bounds how fast the table can grow overall. Like the app's other
+// limiters these buckets are per-process (the ingress shield bounds floods
+// across instances), and the IP key relies on the same single trusted
+// ingress hop as audit logging (lib/auditTarget.ts).
 const perIpRegistrationLimiter = createKeyLimiter(10, 60 * 60_000);
 const globalRegistrationLimiter = createKeyLimiter(300, 60 * 60_000);
 

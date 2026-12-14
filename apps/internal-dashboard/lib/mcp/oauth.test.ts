@@ -179,8 +179,8 @@ describe("redirect form-action sources and token label", () => {
   test("form-action names only self, trusted hosts and loopback", () => {
     const sources = REDIRECT_FORM_ACTION_SOURCES.split(" ");
     expect(sources).toContain("'self'");
-    expect(sources).toContain("https://claude.ai");
-    expect(sources).toContain("https://claude.com");
+    expect(sources).toContain("https://claude.ai:*");
+    expect(sources).toContain("https://claude.com:*");
     expect(sources).toContain("http://localhost:*");
     expect(sources).toContain("http://127.0.0.1:*");
     expect(sources).not.toContain("https://evil.example");
@@ -188,10 +188,13 @@ describe("redirect form-action sources and token label", () => {
     for (const s of sources) expect(s).not.toMatch(/evil|example(?!$)/);
   });
 
-  test("form-action sources track TRUSTED_CLIENT_HOSTS exactly", () => {
+  test("form-action sources track TRUSTED_CLIENT_HOSTS exactly, on any port", () => {
     // An arbitrary https host must never appear: only Claude's two hosts.
+    // The :* port wildcard mirrors isTrustedClientRedirect, which checks
+    // hostname only: a host source without a port is not guaranteed to
+    // match a redirect to a non-default port in Chrome.
     const httpsSources = REDIRECT_FORM_ACTION_SOURCES.split(" ").filter((s) => s.startsWith("https://"));
-    expect(httpsSources).toEqual(["https://claude.ai", "https://claude.com"]);
+    expect(httpsSources).toEqual(["https://claude.ai:*", "https://claude.com:*"]);
   });
 
   test("OAuth tokens are labelled by redirect host", () => {

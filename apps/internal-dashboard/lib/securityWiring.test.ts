@@ -145,20 +145,26 @@ describe("builder legal names (first-pass reviewers)", () => {
 });
 
 describe("staff MCP OAuth", () => {
-  test("consent page form-action names the trusted redirect hosts, globally exempted only for /oauth/authorize", () => {
+  test("consent page CSP is owned solely by next.config, with form-action naming the trusted redirect hosts", () => {
+    // Next replaces a route handler's same-named header with the config one,
+    // so the authorize route must not set a CSP of its own (it would silently
+    // never be sent). The single policy lives in next.config.ts.
     const authorize = src("app/oauth/authorize/route.ts");
-    expect(authorize).toContain("REDIRECT_FORM_ACTION_SOURCES");
-    expect(authorize).not.toContain("form-action 'self';");
+    expect(authorize).not.toContain("content-security-policy");
+    expect(authorize).not.toContain("REDIRECT_FORM_ACTION_SOURCES");
 
     const config = src("next.config.ts");
+    expect(config).toContain('import { REDIRECT_FORM_ACTION_SOURCES } from "./lib/mcp/oauth"');
     const pathEntry = config.indexOf('source: "/:path*"');
     const oauthEntry = config.indexOf('source: "/oauth/authorize"');
     expect(pathEntry).toBeGreaterThanOrEqual(0);
     // After the global entry, so its CSP wins for this path (last header wins).
     expect(oauthEntry).toBeGreaterThan(pathEntry);
     const oauthCsp = config.slice(oauthEntry);
-    expect(oauthCsp).toContain("form-action 'self' https://claude.ai https://claude.com");
-    expect(oauthCsp).toContain("http://localhost:*");
+    expect(oauthCsp).toContain("default-src 'none'");
+    expect(oauthCsp).toContain("form-action ${REDIRECT_FORM_ACTION_SOURCES}");
+    // The host list itself is single-sourced from lib/mcp/oauth.ts, not hardcoded here.
+    expect(oauthCsp).not.toContain("https://claude.ai");
   });
 
   test("consent POST checks the CSRF token before issuing any code", () => {
@@ -171,6 +177,10 @@ describe("staff MCP OAuth", () => {
 
   test("token endpoint verifies before consuming, and minting replaces the same-host OAuth token", () => {
     const token = src("app/oauth/token/route.ts");
+    // Unauthenticated exchange attempts are limited per client IP, first thing.
+    expect(token).toContain("createKeyLimiter(30,");
+    expect(token).toContain("clientIp(");
+    expect(token.indexOf("perIpTokenLimiter(ip)")).toBeLessThan(token.indexOf("findClient("));
     const find = token.indexOf("findCode(hashCode(code))");
     const verify = token.indexOf("codeMatches(candidate");
     const consume = token.indexOf("consumeCode(hashCode(code))");
@@ -195,13 +205,15 @@ describe("staff MCP OAuth", () => {
     const mcp = src("app/api/mcp/route.ts");
     expect(mcp).toContain("mcpWwwAuthenticate(request)");
     expect(mcp).not.toContain("baseUrl()");
+    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("baseUrl(req)");
+    // Both protected-resource metadata routes share one implementation.
     for (const f of [
       "app/.well-known/oauth-protected-resource/route.ts",
-      "app/.well-known/oauth-authorization-server/route.ts",
       "app/.well-known/oauth-protected-resource/api/mcp/route.ts",
     ]) {
-      expect(src(f)).toContain("baseUrl(req)");
+      expect(src(f)).toContain("protectedResourceResponse(req)");
     }
+    expect(src("lib/mcp/oauthRoutes.ts")).toContain("export function protectedResourceResponse");
   });
 });
 
