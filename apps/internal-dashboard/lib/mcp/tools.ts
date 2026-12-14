@@ -866,7 +866,7 @@ export const TOOLS: McpToolDef[] = [
     name: "project_full",
     title: "Project, every field",
     description:
-      "Every staff-visible field of one project, any status including archived, rejected and banned: flags and timestamps, verdict stages, assigned reviewer, AI pre-check status, repo/demo URLs, hours and its owner's player id. No review notes or AI text (use project_timeline for the notes written to the maker). " +
+      "Every staff-visible field of one project, any status including archived, rejected and banned: flags and timestamps, verdict stages, assigned reviewer, AI pre-check status, repo/demo URLs, hours and its owner's player id, plus a per-member breakdown (owner and accepted collaborators: each person's own Hackatime seconds, approved hours and the pixels credited to them for this project). No review notes or AI text (use project_timeline for the notes written to the maker). " +
       UNTRUSTED,
     requirement: "owner",
     input: z.object({ id: z.number().int().positive() }),
@@ -883,7 +883,34 @@ export const TOOLS: McpToolDef[] = [
       );
       const r = rows[0];
       if (!r) throw new McpToolError("No project with that id.");
+      // Group projects pay every member separately, each at their own approved
+      // hours, so the project-level approved_hours above is only the owner's.
+      const memberRows = await q(
+        `select m.user_id, u.display_name, m.role, m.hackatime_seconds, m.approved_hours, m.prior_approved_hours,
+                coalesce((select sum(t.amount) from pixel_transactions t
+                           where t.project_id = $1 and t.user_id = m.user_id
+                             and t.reason in ('project_approved', 'review_reverted')), 0) as pixels_credited
+           from (
+             select p.user_id, 'owner' as role, p.hackatime_seconds, p.approved_hours, p.prior_approved_hours, 0 as ord
+               from projects p where p.id = $1
+             union all
+             select c.user_id, 'collaborator', c.hackatime_seconds, c.approved_hours, c.prior_approved_hours, 1
+               from project_collaborators c where c.project_id = $1 and c.status = 'accepted'
+           ) m join users u on u.id = m.user_id
+          order by m.ord, u.display_name`,
+        [args.id],
+      );
+      const members = memberRows.map((m) => ({
+        player_id: String(m.user_id),
+        display_name: safeText(m.display_name, 80),
+        role: safeText(m.role, 16),
+        hackatime_seconds: m.hackatime_seconds === null ? null : finiteNumber(m.hackatime_seconds),
+        approved_hours: m.approved_hours === null ? null : finiteNumber(m.approved_hours),
+        prior_approved_hours: finiteNumber(m.prior_approved_hours),
+        pixels_credited: finiteNumber(m.pixels_credited),
+      }));
       return {
+        members,
         project: {
           ...toSafeProject(r, { includeDescription: true }),
           kind: safeText(r.kind, 16),
@@ -908,7 +935,8 @@ export const TOOLS: McpToolDef[] = [
     description:
       "CHANGES DATA. Grants or deducts pixels for one player, with a mandatory reason, like the dashboard's Pixels page: ledger row, moderation-log entry and an in-game notification to the player. " +
       `At most ${MAX_ADJUST} per call and ${DAILY_ADJUST_CAP} a day per owner. Two steps, enforced by the server: the first call returns a preview and a confirm_token (valid 5 minutes, single use, bound to exactly this player, mode, amount and reason); applying needs that token. ` +
-      "Show the person the preview and get their go-ahead before sending the token back. A deduction larger than the player's balance is refused (it would cancel their pending shop orders or create debt): use the dashboard for that.",
+      "Show the person the preview and get their go-ahead before sending the token back. A deduction larger than the player's balance is refused by default (it would cancel their pending shop orders and can leave them in debt). " +
+      "Only when the person has explicitly asked for that, set allowOverdraw: true on a deduction: the reason must then be at least 20 characters, the preview lists the pending orders that would be cancelled and the debt left, and the token is bound to the overdraw so a normal token cannot apply it.",
     requirement: "owner",
     write: true,
     input: z.object({
@@ -916,12 +944,29 @@ export const TOOLS: McpToolDef[] = [
       mode: z.enum(["grant", "deduct"]),
       amount: z.number().int().min(1).max(MAX_ADJUST),
       reason: z.string().trim().min(5).max(200).describe("Shown to the player; be specific and kind"),
+      allowOverdraw: z
+        .boolean()
+        .optional()
+        .describe("Deduct only: allow it to exceed the balance, cancelling pending shop orders and leaving any rest as debt. Only on the person's explicit request; needs a 20+ character reason."),
       confirmToken: z.string().trim().max(120).optional().describe("From the preview; omit on the first call"),
     }),
     auditTarget: (a) => `user:${a.userId}`,
     run: async (access, args, q, ctx) => {
       const slack = access.session.slackId;
-      const binding = { slackId: slack, userId: args.userId.toLowerCase(), mode: args.mode, amount: args.amount, reason: args.reason };
+      const overdraw = args.allowOverdraw === true;
+      if (overdraw && args.mode !== "deduct") throw new McpToolError("allowOverdraw only applies to a deduction.");
+      if (overdraw && args.reason.length < 20) {
+        throw new McpToolError("An overdrawing deduction needs a reason of at least 20 characters, since the player sees it.");
+      }
+      // The overdraw flag is part of what the token is bound to, so a token
+      // for an ordinary deduction can never be used to overdraw.
+      const binding = {
+        slackId: slack,
+        userId: args.userId.toLowerCase(),
+        mode: overdraw ? "deduct+overdraw" : args.mode,
+        amount: args.amount,
+        reason: args.reason,
+      };
       const delta = args.mode === "deduct" ? -args.amount : args.amount;
       const describe = (u: Record<string, unknown>) => {
         const before = finiteNumber(u.pixels);
@@ -935,11 +980,34 @@ export const TOOLS: McpToolDef[] = [
         };
       };
       const refuseOverdraw = (before: number) => {
-        if (delta < 0 && before + delta < 0) {
+        if (!overdraw && delta < 0 && before + delta < 0) {
           throw new McpToolError(
-            "That deduction is larger than the player's balance, so it would cancel their pending shop orders or create debt. Use the dashboard's Pixels page for that.",
+            "That deduction is larger than the player's balance, so it would cancel their pending shop orders or create debt. Set allowOverdraw: true if the person explicitly wants that, or use the dashboard's Pixels page.",
           );
         }
+      };
+      // What an overdrawing deduction will do to the player's pending orders,
+      // shown in the preview so the person approves the real consequence.
+      const overdrawImpact = async (query: McpQuery, before: number) => {
+        const shortfall = Math.max(0, -(before + delta));
+        if (!overdraw || shortfall === 0) return {};
+        const pending = await query(
+          `select id, item_name, price from shop_orders where user_id = $1 and status = 'pending' order by created_at desc`,
+          [args.userId],
+        );
+        let left = shortfall;
+        const cancelled: { order_id: number; item: string; price: number }[] = [];
+        for (const o of pending) {
+          if (left <= 0) break;
+          cancelled.push({ order_id: finiteNumber(o.id), item: safeText(o.item_name, 80), price: finiteNumber(o.price) });
+          left -= finiteNumber(o.price);
+        }
+        return {
+          warning: "OVERDRAW: this exceeds the player's balance.",
+          shortfall,
+          pending_orders_that_would_be_cancelled: cancelled,
+          estimated_debt_left: Math.max(0, left),
+        };
       };
 
       if (!args.confirmToken) {
@@ -948,7 +1016,7 @@ export const TOOLS: McpToolDef[] = [
         refuseOverdraw(finiteNumber(who[0].pixels));
         return {
           applied: false,
-          preview: describe(who[0]),
+          preview: { ...describe(who[0]), ...(await overdrawImpact(q, finiteNumber(who[0].pixels))) },
           confirm_token: signConfirm(ctx.secret(), binding, ctx.now()),
           next: "Show this to the person. To apply it, repeat the call unchanged plus confirmToken.",
         };
@@ -985,12 +1053,12 @@ export const TOOLS: McpToolDef[] = [
           args.userId,
           delta,
           args.mode === "deduct" ? "manual_deduction" : "manual_grant",
-          `${by} , ${args.reason}`,
+          `${by}${overdraw ? " OVERDRAW" : ""} , ${args.reason}`,
         ]);
         await tx(`insert into mod_actions (user_id, action, detail, actor) values ($1::uuid, $2, $3, $4)`, [
           args.userId,
           args.mode === "deduct" ? "pixels_deducted" : "pixels_granted",
-          `${delta < 0 ? "-" : "+"}${args.amount} pixels , ${args.reason}`,
+          `${delta < 0 ? "-" : "+"}${args.amount} pixels${overdraw ? " (overdraw allowed)" : ""} , ${args.reason}`,
           by,
         ]);
         const title = args.mode === "deduct" ? "Pixels deducted" : "Pixels granted";
