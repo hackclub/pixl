@@ -1,0 +1,120 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+
+// Pure OAuth 2.1 helpers for the staff MCP endpoint (no DB, no Next) so they
+// are unit-testable. The flow is authorization code + PKCE (S256) only, with
+// dynamic client registration, public clients (no secret) and no refresh
+// tokens: a person reconnects when their 30-day token runs out.
+
+export const CODE_TTL_MS = 60_000;
+export const OAUTH_TOKEN_TTL_DAYS = 30;
+export const MAX_REDIRECT_URIS = 5;
+export const MAX_CLIENT_NAME = 80;
+export const MAX_STATE_LENGTH = 512;
+
+export function newClientId(): string {
+  return "pxc_" + randomBytes(16).toString("base64url");
+}
+
+// 256 random bits. Stored only as a SHA-256 (see hashCode).
+export function newCode(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function hashCode(code: string): string {
+  return createHash("sha256").update(code).digest("hex");
+}
+
+// Exact-match redirect URIs. Only https, or http to a loopback host (RFC 8252
+// native apps). No fragments, no userinfo. Returns the normalised form, which
+// is what gets stored and compared.
+export function validateRedirectUri(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 300) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.hash || u.username || u.password) return null;
+  const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol === "https:") return u.toString();
+  if (u.protocol === "http:" && loopback) return u.toString();
+  return null;
+}
+
+export function cleanClientName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, MAX_CLIENT_NAME);
+  return name.length > 0 ? name : null;
+}
+
+// RFC 7636 S256: BASE64URL(SHA256(verifier)).
+export function pkceS256(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
+}
+
+export function isValidChallenge(challenge: unknown): challenge is string {
+  return typeof challenge === "string" && /^[A-Za-z0-9_-]{43}$/.test(challenge);
+}
+
+export function verifyPkce(verifier: unknown, challenge: string): boolean {
+  if (typeof verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return false;
+  const a = Buffer.from(pkceS256(verifier));
+  const b = Buffer.from(challenge);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export interface AuthorizeRequest {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  state: string | null;
+}
+
+export type AuthorizeParse =
+  | { ok: true; request: AuthorizeRequest }
+  | { ok: false; error: string; redirectable: boolean };
+
+// Validates the authorization request's own fields. `redirectable` says
+// whether the client and redirect URI are trustworthy enough to send an error
+// back to them; if not, the error must be shown to the person instead.
+export function parseAuthorizeParams(sp: URLSearchParams): AuthorizeParse {
+  const clientId = sp.get("client_id") ?? "";
+  const redirectUri = validateRedirectUri(sp.get("redirect_uri"));
+  if (!clientId || clientId.length > 80) return { ok: false, error: "invalid_client", redirectable: false };
+  if (!redirectUri) return { ok: false, error: "invalid_redirect_uri", redirectable: false };
+  const state = sp.get("state");
+  if (state !== null && state.length > MAX_STATE_LENGTH) {
+    return { ok: false, error: "invalid_request", redirectable: true };
+  }
+  if (sp.get("response_type") !== "code") return { ok: false, error: "unsupported_response_type", redirectable: true };
+  if (sp.get("code_challenge_method") !== "S256") {
+    return { ok: false, error: "invalid_request", redirectable: true };
+  }
+  const challenge = sp.get("code_challenge");
+  if (!isValidChallenge(challenge)) return { ok: false, error: "invalid_request", redirectable: true };
+  return { ok: true, request: { clientId, redirectUri, codeChallenge: challenge, state } };
+}
+
+// Builds the redirect back to the client, adding code or error plus state.
+export function redirectWith(redirectUri: string, params: Record<string, string>, state: string | null): string {
+  const u = new URL(redirectUri);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  if (state !== null) u.searchParams.set("state", state);
+  return u.toString();
+}
+
+export function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}

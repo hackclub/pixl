@@ -34,6 +34,9 @@ export async function GET(req: NextRequest) {
   const jar = await cookies();
   const expected = jar.get("pixl_oauth_state")?.value;
   jar.delete("pixl_oauth_state");
+  // Set by /oauth/authorize when the person had to sign in first.
+  const returnTo = jar.get("pixl_oauth_return")?.value;
+  jar.delete("pixl_oauth_return");
 
   const fail = async (reason: string, slackId: string | null = null) => {
     await audit({
@@ -101,5 +104,11 @@ export async function GET(req: NextRequest) {
     access.isHelper && "helper",
     access.isFulfiller && "fulfiller",
   ].filter(Boolean) } }, req);
-  return NextResponse.redirect(`${process.env.BASE_URL}${landingFor(access)}`);
+  return NextResponse.redirect(`${process.env.BASE_URL}${safeReturn(returnTo) ?? landingFor(access)}`);
+}
+
+// Only ever the MCP consent page on this app, never an arbitrary URL.
+function safeReturn(raw: string | undefined): string | null {
+  if (!raw || !raw.startsWith("/oauth/authorize?") || raw.length > 2000) return null;
+  return raw;
 }
