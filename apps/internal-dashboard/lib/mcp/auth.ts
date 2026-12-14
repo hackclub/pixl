@@ -67,20 +67,43 @@ export async function authenticateMcp(request: Request, deps: McpAuthDeps): Prom
   return { ok: true, access, token };
 }
 
-// Per-token fixed window: 120 calls a minute. A model in a tool loop is fast
-// but not that fast; this stops a runaway loop and a leaked token alike.
-export function createTokenLimiter(limit = 120, windowMs = 60_000, now: () => number = Date.now) {
-  const buckets = new Map<number, { window: number; count: number }>();
-  return (tokenId: number): boolean => {
+// Per-key fixed window. `createTokenLimiter` (below) keys it by token id;
+// `createKeyLimiter` keys it by string (e.g. client IP for the unauthenticated
+// OAuth registration endpoint, where there is no token to key by and a single
+// global bucket would let anyone exhaust everyone else's budget).
+function fixedWindowLimiter<K>(limit: number, windowMs: number, now: () => number) {
+  const buckets = new Map<K, { window: number; count: number }>();
+  return (key: K): boolean => {
     const window = Math.floor(now() / windowMs);
-    const b = buckets.get(tokenId);
+    const b = buckets.get(key);
     if (!b || b.window !== window) {
-      if (buckets.size > 5000) buckets.clear();
-      buckets.set(tokenId, { window, count: 1 });
+      if (buckets.size > 5000) {
+        // Prune only stale-window buckets: clearing everything would reset
+        // live budgets (including any global-ceiling bucket) as soon as a
+        // caller rotates through 5000 keys in one window. The hard clear is
+        // a last-resort bound at 10x that, reachable only by flooding tens
+        // of thousands of distinct keys in a single window.
+        for (const [k, v] of buckets) if (v.window !== window) buckets.delete(k);
+        if (buckets.size > 50_000) buckets.clear();
+      }
+      buckets.set(key, { window, count: 1 });
       return true;
     }
     if (b.count >= limit) return false;
     b.count += 1;
     return true;
   };
+}
+
+// Per-token fixed window: 120 calls a minute. A model in a tool loop is fast
+// but not that fast; this stops a runaway loop and a leaked token alike.
+export function createTokenLimiter(limit = 120, windowMs = 60_000, now: () => number = Date.now) {
+  return fixedWindowLimiter<number>(limit, windowMs, now);
+}
+
+// Per-string-key fixed window with the same semantics, for pre-auth endpoints
+// that have no token id yet. One key exhausting its budget never affects
+// another key.
+export function createKeyLimiter(limit = 120, windowMs = 60_000, now: () => number = Date.now) {
+  return fixedWindowLimiter<string>(limit, windowMs, now);
 }

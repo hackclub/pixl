@@ -144,6 +144,129 @@ describe("builder legal names (first-pass reviewers)", () => {
   });
 });
 
+describe("staff MCP OAuth", () => {
+  test("consent page CSP is owned solely by next.config, with form-action naming the trusted redirect hosts", () => {
+    // Next replaces a route handler's same-named header with the config one,
+    // so the authorize route must not set a CSP of its own (it would silently
+    // never be sent). The single policy lives in next.config.ts.
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).not.toContain("content-security-policy");
+    expect(authorize).not.toContain("REDIRECT_FORM_ACTION_SOURCES");
+
+    const config = src("next.config.ts");
+    expect(config).toContain('import { REDIRECT_FORM_ACTION_SOURCES } from "./lib/mcp/oauth"');
+    const pathEntry = config.indexOf('source: "/:path*"');
+    const oauthEntry = config.indexOf('source: "/oauth/authorize"');
+    expect(pathEntry).toBeGreaterThanOrEqual(0);
+    // After the global entry, so its CSP wins for this path (last header wins).
+    expect(oauthEntry).toBeGreaterThan(pathEntry);
+    const oauthCsp = config.slice(oauthEntry);
+    expect(oauthCsp).toContain("default-src 'none'");
+    expect(oauthCsp).toContain("form-action ${REDIRECT_FORM_ACTION_SOURCES}");
+    // The host list itself is single-sourced from lib/mcp/oauth.ts, not hardcoded here.
+    expect(oauthCsp).not.toContain("https://claude.ai");
+  });
+
+  test("consent GET is rate-limited per IP and the consent page states who is signing in and for how long", () => {
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).toContain("createKeyLimiter(60,");
+    expect(authorize).toContain("perIpAuthorizeLimiter(ip)");
+    expect(authorize).toContain("access.session.name");
+    expect(authorize).toContain("30-day token");
+    expect(authorize).toContain("prefers-color-scheme:dark");
+  });
+
+  test("login return path refuses whitespace, control characters and backslashes", () => {
+    const callback = src("app/api/auth/callback/route.ts");
+    expect(callback).toContain("safeReturn(returnTo)");
+    expect(callback).toMatch(/\[\\s\\\\\\u0000-\\u001f\\u007f\]/);
+  });
+
+  test("issuing a code sweeps expired codes", () => {
+    const store = src("lib/mcp/oauthStore.ts");
+    expect(store).toContain("delete from mcp_oauth_codes where expires_at <= now()");
+  });
+
+  test("consent POST checks the CSRF token before issuing any code", () => {
+    const post = fnBody("app/oauth/authorize/route.ts", "export async function POST");
+    const csrfCheck = post.indexOf("safeEqual(expected, csrf)");
+    const issue = post.indexOf("issueCode(");
+    expect(csrfCheck).toBeGreaterThanOrEqual(0);
+    expect(issue).toBeGreaterThan(csrfCheck);
+  });
+
+  test("token endpoint verifies before consuming, and minting replaces the same-host OAuth token", () => {
+    const token = src("app/oauth/token/route.ts");
+    // Unauthenticated exchange attempts are limited per client IP before any exchange work.
+    expect(token).toContain("createKeyLimiter(30,");
+    expect(token).toContain("clientIp(");
+    const post = fnBody("app/oauth/token/route.ts", "export async function POST");
+    expect(post.indexOf("perIpTokenLimiter(ip)")).toBeLessThan(post.indexOf("exchange(req)"));
+    // The cap is pre-checked before the code is consumed, and unexpected
+    // failures map to server_error without the raw error.
+    expect(token.indexOf("activeCountExcludingLabel(")).toBeLessThan(token.indexOf("consumeCode(hashCode(code))"));
+    expect(token).toContain('oauthError("server_error"');
+    const find = token.indexOf("findCode(hashCode(code))");
+    const verify = token.indexOf("codeMatches(candidate");
+    const consume = token.indexOf("consumeCode(hashCode(code))");
+    const mint = token.indexOf("createTokenReplacingLabel(");
+    expect(find).toBeGreaterThanOrEqual(0);
+    expect(verify).toBeGreaterThan(find);
+    expect(consume).toBeGreaterThan(verify);
+    expect(mint).toBeGreaterThan(consume);
+    expect(token).toContain("oauthTokenLabel(redirectUri)");
+  });
+
+  test("registration is limited per client IP (with a global ceiling) and audited", () => {
+    const register = src("app/oauth/register/route.ts");
+    expect(register).toContain("clientIp(");
+    // Generous per-IP budget: Claude.ai registers from shared egress IPs.
+    expect(register).toContain("createKeyLimiter(100,");
+    expect(register).toContain("createKeyLimiter(300,");
+    expect(register).toContain('"mcp.oauth_register"');
+    expect(register).not.toContain("createTokenLimiter(30");
+    // client_name is optional (RFC 7591 default), body size is capped.
+    expect(register).toContain('"Pixl MCP client"');
+    expect(register).not.toContain("client_name is required");
+    expect(register).toContain("16_384");
+  });
+
+  test("consent POST redirects are 303, the CSRF cookie is deleted with its own path, and failures are audited", () => {
+    const post = fnBody("app/oauth/authorize/route.ts", "export async function POST");
+    // NextResponse.redirect defaults to 307, which replays the POST (CSRF
+    // token included) to the client's callback; 303 forces a GET.
+    expect(post.match(/status: 303/g)?.length).toBe(3);
+    expect(post).toContain('jar.delete({ name: CSRF_COOKIE, path: "/oauth/authorize" })');
+    expect(post).toContain('"mcp.oauth_csrf"');
+    expect(post).toContain("status: 303, headers: noStore");
+  });
+
+  test("revocation endpoint exists, is advertised, and OIDC discovery serves the same metadata", () => {
+    const revoke = src("app/oauth/revoke/route.ts");
+    expect(revoke).toContain("findTokenByHash(hashToken(presented))");
+    expect(revoke).toContain("revokeToken(row.id, row.slack_id, false)");
+    expect(revoke).toContain('"mcp.oauth_revoke"');
+    expect(src("lib/mcp/oauthRoutes.ts")).toContain("revocation_endpoint");
+    expect(src("app/.well-known/openid-configuration/route.ts")).toContain("authorizationServerResponse(req)");
+    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("authorizationServerResponse(req)");
+  });
+
+  test("MCP 401 challenge never depends on a throwing baseUrl()", () => {
+    const mcp = src("app/api/mcp/route.ts");
+    expect(mcp).toContain("mcpWwwAuthenticate(request)");
+    expect(mcp).not.toContain("baseUrl()");
+    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("authorizationServerResponse(req)");
+    // Both protected-resource metadata routes share one implementation.
+    for (const f of [
+      "app/.well-known/oauth-protected-resource/route.ts",
+      "app/.well-known/oauth-protected-resource/api/mcp/route.ts",
+    ]) {
+      expect(src(f)).toContain("protectedResourceResponse(req)");
+    }
+    expect(src("lib/mcp/oauthRoutes.ts")).toContain("export function protectedResourceResponse");
+  });
+});
+
 describe("routes", () => {
   test("ticket routes validate ts", () => {
     for (const r of ["resolve", "reply", "thread"])

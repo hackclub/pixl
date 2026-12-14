@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { NextConfig } from "next";
+import { REDIRECT_FORM_ACTION_SOURCES } from "./lib/mcp/oauth";
 
 // Written by the Dockerfile once per build. With a deploymentId set, a tab
 // left open across a deploy does a full reload on its next navigation instead
@@ -51,6 +52,23 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" },
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "Strict-Transport-Security", value: "max-age=15552000; includeSubDomains" },
+        ],
+      },
+      {
+        // Must come AFTER the "/:path*" entry above: when two config headers
+        // set the same key for a path, the last one wins. This entry is the
+        // ONLY Content-Security-Policy the consent route ever sends (Next
+        // replaces a route handler's same-named header with the config one),
+        // so it carries the consent page's strict policy plus the one
+        // exemption: Chrome applies the originating page's form-action to
+        // the redirect following the Allow POST, so form-action must name
+        // the trusted redirect hosts (REDIRECT_FORM_ACTION_SOURCES, imported
+        // from lib/mcp/oauth.ts so the list cannot drift from
+        // TRUSTED_CLIENT_HOSTS). Everything else on this path keeps the
+        // strict page policy below.
+        source: "/oauth/authorize",
+        headers: [
+          { key: "Content-Security-Policy", value: `default-src 'none'; style-src 'unsafe-inline'; form-action ${REDIRECT_FORM_ACTION_SOURCES}; frame-ancestors 'none'; base-uri 'none'` },
         ],
       },
     ];

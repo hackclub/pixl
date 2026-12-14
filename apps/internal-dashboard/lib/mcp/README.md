@@ -38,11 +38,16 @@ rules and leave no per-tool audit.
   Slack id, an opaque target (e.g. `project:42`) and the result. Search text,
   player Slack ids and tokens are never recorded.
 
-OAuth is deliberately not used. Claude Code, Desktop and other desktop clients
-send a configured bearer header, which is simpler and easier to revoke than an
-OAuth flow. Claude.ai web connectors need OAuth; adding it later means making
-the dashboard an authorization server in front of Hack Club Auth, with the same
-role check on top.
+Claude Code, Desktop and other desktop clients can send a configured bearer
+header. Claude.ai web connectors instead use the OAuth 2.1 flow in
+`app/oauth/*`: authorization code with PKCE (S256), dynamic client
+registration restricted to Claude's hosts and loopback callbacks, and a consent
+page in front of the normal Hack Club sign-in with the same staff-role check
+on top. A finished exchange mints an ordinary `pxm_` token above (30 days), so
+the bearer path and role checks are unchanged. Reconnecting revokes the
+earlier OAuth token for the same redirect host (`OAuth: <host>`), so repeated
+Connects never run into the 5-token cap; the cap still applies to tokens
+minted by hand on `/mcp`.
 
 ## Tools
 
