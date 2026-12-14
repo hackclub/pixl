@@ -96,7 +96,7 @@ suite("staff MCP OAuth codes and tokens", () => {
     expect(await consumeCode(codeHash, db)).toBeNull();
   });
 
-  test("an expired code can be neither found nor consumed", async () => {
+  test("an expired code can be neither found nor consumed, and issuing sweeps expired rows", async () => {
     const clientId = freshId("pxc_");
     await registerClient(clientId, "Test App", [REDIRECT], db);
     const codeHash = hashCode(newCode());
@@ -108,6 +108,22 @@ suite("staff MCP OAuth codes and tokens", () => {
     );
     expect(await findCode(codeHash, db)).toBeNull();
     expect(await consumeCode(codeHash, db)).toBeNull();
+
+    // Rows that expire later are swept by the next issued code.
+    const staleHash = hashCode(newCode());
+    await db`
+      insert into mcp_oauth_codes (code_hash, client_id, redirect_uri, code_challenge, slack_id, expires_at)
+      values (${staleHash}, ${clientId}, ${REDIRECT}, ${pkceS256(VERIFIER)}, ${freshId("U")}, now() - interval '1 minute')`;
+    const freshHash = hashCode(newCode());
+    await issueCode(
+      freshHash,
+      { client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkceS256(VERIFIER), slack_id: freshId("U") },
+      60_000,
+      db,
+    );
+    expect(await findCode(freshHash, db)).not.toBeNull();
+    const [{ n }] = await db`select count(*)::int as n from mcp_oauth_codes where expires_at <= now()`;
+    expect(Number(n)).toBe(0);
   });
 
   test("reconnecting six times replaces the same-label OAuth token instead of hitting the cap", async () => {

@@ -167,6 +167,26 @@ describe("staff MCP OAuth", () => {
     expect(oauthCsp).not.toContain("https://claude.ai");
   });
 
+  test("consent GET is rate-limited per IP and the consent page states who is signing in and for how long", () => {
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).toContain("createKeyLimiter(60,");
+    expect(authorize).toContain("perIpAuthorizeLimiter(ip)");
+    expect(authorize).toContain("access.session.name");
+    expect(authorize).toContain("30-day token");
+    expect(authorize).toContain("prefers-color-scheme:dark");
+  });
+
+  test("login return path refuses whitespace, control characters and backslashes", () => {
+    const callback = src("app/api/auth/callback/route.ts");
+    expect(callback).toContain("safeReturn(returnTo)");
+    expect(callback).toMatch(/\[\\s\\\\\\u0000-\\u001f\\u007f\]/);
+  });
+
+  test("issuing a code sweeps expired codes", () => {
+    const store = src("lib/mcp/oauthStore.ts");
+    expect(store).toContain("delete from mcp_oauth_codes where expires_at <= now()");
+  });
+
   test("consent POST checks the CSRF token before issuing any code", () => {
     const post = fnBody("app/oauth/authorize/route.ts", "export async function POST");
     const csrfCheck = post.indexOf("safeEqual(expected, csrf)");

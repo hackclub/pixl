@@ -60,6 +60,10 @@ export async function issueCode(
     insert into mcp_oauth_codes (code_hash, client_id, redirect_uri, code_challenge, slack_id, expires_at)
     values (${codeHash}, ${code.client_id}, ${code.redirect_uri}, ${code.code_challenge}, ${code.slack_id},
             now() + (${ttlMs} * interval '1 millisecond'))`;
+  // Codes live 60s but rows would otherwise accumulate forever; approvals are
+  // rare (one per Connect), so sweeping expired rows here (expiry index
+  // above) is cheap and keeps the table bounded.
+  await db`delete from mcp_oauth_codes where expires_at <= now()`;
 }
 
 // Looks up a live (unused, unexpired) code WITHOUT marking it used. Returns

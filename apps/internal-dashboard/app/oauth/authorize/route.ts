@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { audit } from "@/lib/audit";
+import { clientIp } from "@/lib/auditTarget";
 import { accessFor } from "@/lib/guard";
+import { createKeyLimiter } from "@/lib/mcp/auth";
 import { getSession } from "@/lib/session";
 import {
   CODE_TTL_MS,
@@ -27,9 +29,15 @@ const RETURN_COOKIE = "pixl_oauth_return";
 const CSRF_COOKIE = "pixl_oauth_csrf";
 const FIELDS = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state"] as const;
 
+// GET does a client-registry lookup per request before any auth, so bound it
+// per client IP (a Connect is one or two GETs; 60/minute is generous). Same
+// per-process, trusted-ingress assumptions as the other OAuth limiters.
+const perIpAuthorizeLimiter = createKeyLimiter(60, 60_000);
+const globalAuthorizeLimiter = createKeyLimiter(600, 60_000);
+
 function page(title: string, body: string, status = 200): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Pixl</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#111}h1{font-size:1.4rem}button{font:inherit;padding:.6rem 1.1rem;border-radius:.4rem;border:1px solid #111;background:#111;color:#fff;cursor:pointer}button.secondary{background:#fff;color:#111}.muted{color:#555;font-size:.9rem}</style>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#111;color-scheme:light dark}h1{font-size:1.4rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin:1rem 0}dt{font-weight:600}dd{margin:0}button{font:inherit;padding:.6rem 1.1rem;border-radius:.4rem;border:1px solid #111;background:#111;color:#fff;cursor:pointer}button.secondary{background:transparent;color:inherit}button:focus-visible,a:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}.muted{color:#555;font-size:.9rem}a{color:inherit}@media (prefers-color-scheme:dark){body{background:#141414;color:#eee}button{border-color:#eee;background:#eee;color:#141414}button.secondary{background:transparent;color:#eee}.muted{color:#aaa}}</style>
 </head><body>${body}</body></html>`;
   // No Content-Security-Policy header here: Next replaces a route handler's
   // same-named header with the next.config.ts one for this path, so a policy
@@ -47,7 +55,11 @@ function page(title: string, body: string, status = 200): Response {
 }
 
 function errorPage(message: string, status = 400): Response {
-  return page("Can't connect", `<h1>Can't connect Pixl</h1><p>${escapeHtml(message)}</p>`, status);
+  return page(
+    "Can't connect",
+    `<h1>Can't connect Pixl</h1><p>${escapeHtml(message)}</p><p class="muted">If this keeps happening, reconnect from your MCP app. You can also manage tokens on the <a href="/mcp">Pixl MCP page</a>.</p>`,
+    status,
+  );
 }
 
 function roleNames(a: { isOwner: boolean; isReviewer: boolean; isHelper: boolean; isFulfiller: boolean }): string {
@@ -68,6 +80,10 @@ async function clientFor(sp: URLSearchParams) {
 }
 
 export async function GET(req: NextRequest): Promise<Response> {
+  const ip = clientIp((n) => req.headers.get(n)) ?? "unknown";
+  if (!perIpAuthorizeLimiter(ip) || !globalAuthorizeLimiter("all")) {
+    return errorPage("Too many authorization requests. Wait a minute, then reconnect from your app.", 429);
+  }
   // Client and redirect must be registered before anything is sent to them,
   // errors included, or this page becomes an open redirect.
   const parsed = parseAuthorizeParams(req.nextUrl.searchParams);
@@ -113,11 +129,17 @@ export async function GET(req: NextRequest): Promise<Response> {
     return v === null ? "" : `<input type="hidden" name="${f}" value="${escapeHtml(v)}">`;
   }).join("");
   const host = new URL(request.redirectUri).host;
+  const signedInAs = access.session.name ? `<dl><dt>Signed in as</dt><dd>${escapeHtml(access.session.name)}</dd></dl>` : "";
   return page(
     "Connect to Pixl",
     `<h1>Connect "${escapeHtml(client.client_name)}" to Pixl?</h1>
-<p>It will be able to read Pixl as you (${escapeHtml(roleNames(access))}). It can't change anything except through the owner tools your role allows, and it never sees player personal details.</p>
-<p class="muted">It will send you back to ${escapeHtml(host)}. You can revoke it any time on the Pixl MCP page.</p>
+${signedInAs}
+<dl>
+<dt>App</dt><dd>${escapeHtml(client.client_name)}</dd>
+<dt>Access</dt><dd>Read Pixl as you (${escapeHtml(roleNames(access))}). It can't change anything except through the owner tools your role allows, and it never sees player personal details.</dd>
+<dt>Token</dt><dd>A 30-day token for this app. Connecting again replaces the previous token for ${escapeHtml(host)}, and you can revoke it any time on the <a href="/mcp">Pixl MCP page</a>.</dd>
+<dt>Returns you to</dt><dd>${escapeHtml(host)}</dd>
+</dl>
 <form method="post" action="/oauth/authorize">
 ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 <button type="submit" name="decision" value="allow">Allow</button>
