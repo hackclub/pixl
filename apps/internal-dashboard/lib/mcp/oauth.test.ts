@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
+  codeMatches,
   escapeHtml,
   hashCode,
   isTrustedClientRedirect,
   isValidChallenge,
   newClientId,
   newCode,
+  oauthTokenLabel,
   parseAuthorizeParams,
   pkceS256,
+  REDIRECT_FORM_ACTION_SOURCES,
   redirectWith,
+  safeEqual,
   validateRedirectUri,
   verifyPkce,
 } from "./oauth";
@@ -134,6 +138,65 @@ describe("redirectWith and escapeHtml", () => {
 
   test("escapes markup in client names", () => {
     expect(escapeHtml(`<img src=x onerror="a">`)).toBe("&lt;img src=x onerror=&quot;a&quot;&gt;");
+  });
+});
+
+describe("codeMatches (verify before consuming)", () => {
+  const row = {
+    client_id: "pxc_test",
+    redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+    code_challenge: RFC_CHALLENGE,
+  };
+
+  test("the right client, redirect and verifier match", () => {
+    expect(codeMatches(row, "pxc_test", row.redirect_uri, RFC_VERIFIER)).toBe(true);
+  });
+
+  test("a wrong verifier does not match (so the code is not burned)", () => {
+    expect(codeMatches(row, "pxc_test", row.redirect_uri, "A".repeat(43))).toBe(false);
+    expect(codeMatches(row, "pxc_test", row.redirect_uri, RFC_VERIFIER + "x")).toBe(false);
+    expect(codeMatches(row, "pxc_test", row.redirect_uri, undefined)).toBe(false);
+  });
+
+  test("another client or redirect does not match", () => {
+    expect(codeMatches(row, "pxc_other", row.redirect_uri, RFC_VERIFIER)).toBe(false);
+    expect(codeMatches(row, "pxc_test", "https://claude.ai/other", RFC_VERIFIER)).toBe(false);
+    expect(codeMatches(row, "pxc_test", "http://localhost:9/cb", RFC_VERIFIER)).toBe(false);
+  });
+});
+
+describe("safeEqual (consent CSRF check)", () => {
+  test("equal values match, different values and lengths do not", () => {
+    const csrf = crypto.randomUUID() + crypto.randomUUID();
+    expect(safeEqual(csrf, csrf)).toBe(true);
+    expect(safeEqual(csrf, crypto.randomUUID() + crypto.randomUUID())).toBe(false);
+    expect(safeEqual(csrf, "")).toBe(false);
+    expect(safeEqual(csrf, csrf.slice(0, -1))).toBe(false);
+  });
+});
+
+describe("redirect form-action sources and token label", () => {
+  test("form-action names only self, trusted hosts and loopback", () => {
+    const sources = REDIRECT_FORM_ACTION_SOURCES.split(" ");
+    expect(sources).toContain("'self'");
+    expect(sources).toContain("https://claude.ai");
+    expect(sources).toContain("https://claude.com");
+    expect(sources).toContain("http://localhost:*");
+    expect(sources).toContain("http://127.0.0.1:*");
+    expect(sources).not.toContain("https://evil.example");
+    expect(sources).not.toContain("*");
+    for (const s of sources) expect(s).not.toMatch(/evil|example(?!$)/);
+  });
+
+  test("form-action sources track TRUSTED_CLIENT_HOSTS exactly", () => {
+    // An arbitrary https host must never appear: only Claude's two hosts.
+    const httpsSources = REDIRECT_FORM_ACTION_SOURCES.split(" ").filter((s) => s.startsWith("https://"));
+    expect(httpsSources).toEqual(["https://claude.ai", "https://claude.com"]);
+  });
+
+  test("OAuth tokens are labelled by redirect host", () => {
+    expect(oauthTokenLabel("https://claude.ai/api/mcp/auth_callback")).toBe("OAuth: claude.ai");
+    expect(oauthTokenLabel("http://localhost:33418/callback")).toBe("OAuth: localhost:33418");
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { authenticateMcp, createTokenLimiter, type McpAuthDeps } from "./auth";
+import { authenticateMcp, createKeyLimiter, createTokenLimiter, type McpAuthDeps } from "./auth";
 import { generateToken, hashToken, type McpTokenRow } from "./tokens";
 import { resolveAccess, type AdminAccess } from "../roles";
 
@@ -115,5 +115,28 @@ describe("createTokenLimiter", () => {
     expect(allow(2)).toBe(true);
     t = 1000;
     expect(allow(1)).toBe(true);
+  });
+});
+
+describe("createKeyLimiter", () => {
+  test("one key exhausting its budget does not block another key", () => {
+    let t = 0;
+    const allow = createKeyLimiter(2, 1000, () => t);
+    expect(allow("203.0.113.1")).toBe(true);
+    expect(allow("203.0.113.1")).toBe(true);
+    expect(allow("203.0.113.1")).toBe(false);
+    // A different IP (the registration limit is keyed by client IP) is unaffected.
+    expect(allow("198.51.100.9")).toBe(true);
+    expect(allow("198.51.100.9")).toBe(true);
+    expect(allow("198.51.100.9")).toBe(false);
+    t = 1000;
+    expect(allow("203.0.113.1")).toBe(true);
+  });
+
+  test("keys are independent even when first seen in the same window", () => {
+    const allow = createKeyLimiter(1, 60_000, () => 0);
+    expect(allow("unknown")).toBe(true);
+    expect(allow("unknown")).toBe(false);
+    expect(allow("127.0.0.1")).toBe(true);
   });
 });

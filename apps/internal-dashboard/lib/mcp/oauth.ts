@@ -54,6 +54,40 @@ export function isTrustedClientRedirect(uri: string): boolean {
   return u.protocol === "https:" && TRUSTED_CLIENT_HOSTS.includes(u.hostname);
 }
 
+// CSP sources the /oauth/authorize consent page may submit its form to (and
+// be redirected to after the POST). Chrome applies the originating page's
+// form-action to the redirect that follows a form POST, so a plain
+// form-action 'self' would block the redirect to Claude or a loopback
+// callback and Connect would never finish. This list is exactly the trusted
+// redirect hosts above plus loopback on any port, nothing else.
+export const REDIRECT_FORM_ACTION_SOURCES = [
+  "'self'",
+  ...TRUSTED_CLIENT_HOSTS.map((h) => `https://${h}`),
+  "http://localhost:*",
+  "http://127.0.0.1:*",
+  "http://[::1]:*",
+].join(" ");
+
+// Label of the mcp_tokens row an OAuth exchange mints. Reconnecting from the
+// same client host revokes the earlier token under this label (see
+// createTokenReplacingLabel), so the 5-token cap is never hit by reconnects.
+export function oauthTokenLabel(redirectUri: string): string {
+  return `OAuth: ${new URL(redirectUri).host}`;
+}
+
+// Whether a looked-up code row matches this exchange attempt: same client,
+// same redirect URI and a PKCE verifier for the stored challenge. The token
+// endpoint checks this BEFORE marking the code used, so a wrong verifier
+// does not burn a legitimate code.
+export function codeMatches(
+  row: { client_id: string; redirect_uri: string; code_challenge: string },
+  clientId: string,
+  redirectUri: string,
+  verifier: unknown,
+): boolean {
+  return row.client_id === clientId && row.redirect_uri === redirectUri && verifyPkce(verifier, row.code_challenge);
+}
+
 export function cleanClientName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const name = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, MAX_CLIENT_NAME);

@@ -1,4 +1,6 @@
-import { createTokenLimiter } from "@/lib/mcp/auth";
+import { audit } from "@/lib/audit";
+import { clientIp } from "@/lib/auditTarget";
+import { createKeyLimiter } from "@/lib/mcp/auth";
 import { cleanClientName, isTrustedClientRedirect, MAX_REDIRECT_URIS, newClientId, validateRedirectUri } from "@/lib/mcp/oauth";
 import { oauthError, noStore } from "@/lib/mcp/oauthRoutes";
 import { registerClient } from "@/lib/mcp/oauthStore";
@@ -8,11 +10,16 @@ import { registerClient } from "@/lib/mcp/oauthStore";
 // and approves it on /oauth/authorize, and only then gets a token.
 export const dynamic = "force-dynamic";
 
-// Global ceiling: registrations are cheap to spam and the table only grows.
-const registrationLimiter = createTokenLimiter(30, 60 * 60_000);
+// Registrations are cheap to spam and the table only grows, so they are
+// rate-limited per client IP: one caller exhausting its budget must not lock
+// out Connect for everyone else. A separate, much higher global ceiling
+// still bounds how fast the table can grow overall.
+const perIpRegistrationLimiter = createKeyLimiter(10, 60 * 60_000);
+const globalRegistrationLimiter = createKeyLimiter(300, 60 * 60_000);
 
 export async function POST(req: Request): Promise<Response> {
-  if (!registrationLimiter(0)) {
+  const ip = clientIp((n) => req.headers.get(n)) ?? "unknown";
+  if (!perIpRegistrationLimiter(ip) || !globalRegistrationLimiter("all")) {
     return Response.json(
       { error: "rate_limited", error_description: "Too many registrations. Try again later." },
       { status: 429, headers: { ...noStore, "retry-after": "60" } },
@@ -43,13 +50,23 @@ export async function POST(req: Request): Promise<Response> {
     uris.push(ok);
   }
 
+  const uniqueUris = [...new Set(uris)];
   const clientId = newClientId();
-  await registerClient(clientId, name, [...new Set(uris)]);
+  await registerClient(clientId, name, uniqueUris);
+  await audit(
+    {
+      action: "mcp.oauth_register",
+      result: "ok",
+      target: `client:${clientId}`,
+      meta: { redirect_hosts: [...new Set(uniqueUris.map((u) => new URL(u).host))] },
+    },
+    req,
+  );
   return Response.json(
     {
       client_id: clientId,
       client_name: name,
-      redirect_uris: [...new Set(uris)],
+      redirect_uris: uniqueUris,
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code"],
       response_types: ["code"],

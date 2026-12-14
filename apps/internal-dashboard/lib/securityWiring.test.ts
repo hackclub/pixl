@@ -144,6 +144,67 @@ describe("builder legal names (first-pass reviewers)", () => {
   });
 });
 
+describe("staff MCP OAuth", () => {
+  test("consent page form-action names the trusted redirect hosts, globally exempted only for /oauth/authorize", () => {
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).toContain("REDIRECT_FORM_ACTION_SOURCES");
+    expect(authorize).not.toContain("form-action 'self';");
+
+    const config = src("next.config.ts");
+    const pathEntry = config.indexOf('source: "/:path*"');
+    const oauthEntry = config.indexOf('source: "/oauth/authorize"');
+    expect(pathEntry).toBeGreaterThanOrEqual(0);
+    // After the global entry, so its CSP wins for this path (last header wins).
+    expect(oauthEntry).toBeGreaterThan(pathEntry);
+    const oauthCsp = config.slice(oauthEntry);
+    expect(oauthCsp).toContain("form-action 'self' https://claude.ai https://claude.com");
+    expect(oauthCsp).toContain("http://localhost:*");
+  });
+
+  test("consent POST checks the CSRF token before issuing any code", () => {
+    const post = fnBody("app/oauth/authorize/route.ts", "export async function POST");
+    const csrfCheck = post.indexOf("safeEqual(expected, csrf)");
+    const issue = post.indexOf("issueCode(");
+    expect(csrfCheck).toBeGreaterThanOrEqual(0);
+    expect(issue).toBeGreaterThan(csrfCheck);
+  });
+
+  test("token endpoint verifies before consuming, and minting replaces the same-host OAuth token", () => {
+    const token = src("app/oauth/token/route.ts");
+    const find = token.indexOf("findCode(hashCode(code))");
+    const verify = token.indexOf("codeMatches(candidate");
+    const consume = token.indexOf("consumeCode(hashCode(code))");
+    const mint = token.indexOf("createTokenReplacingLabel(");
+    expect(find).toBeGreaterThanOrEqual(0);
+    expect(verify).toBeGreaterThan(find);
+    expect(consume).toBeGreaterThan(verify);
+    expect(mint).toBeGreaterThan(consume);
+    expect(token).toContain("oauthTokenLabel(redirectUri)");
+  });
+
+  test("registration is limited per client IP (with a global ceiling) and audited", () => {
+    const register = src("app/oauth/register/route.ts");
+    expect(register).toContain("clientIp(");
+    expect(register).toContain("createKeyLimiter(10,");
+    expect(register).toContain("createKeyLimiter(300,");
+    expect(register).toContain('"mcp.oauth_register"');
+    expect(register).not.toContain("createTokenLimiter(30");
+  });
+
+  test("MCP 401 challenge never depends on a throwing baseUrl()", () => {
+    const mcp = src("app/api/mcp/route.ts");
+    expect(mcp).toContain("mcpWwwAuthenticate(request)");
+    expect(mcp).not.toContain("baseUrl()");
+    for (const f of [
+      "app/.well-known/oauth-protected-resource/route.ts",
+      "app/.well-known/oauth-authorization-server/route.ts",
+      "app/.well-known/oauth-protected-resource/api/mcp/route.ts",
+    ]) {
+      expect(src(f)).toContain("baseUrl(req)");
+    }
+  });
+});
+
 describe("routes", () => {
   test("ticket routes validate ts", () => {
     for (const r of ["resolve", "reply", "thread"])

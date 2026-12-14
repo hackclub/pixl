@@ -1,3 +1,4 @@
+import type postgres from "postgres";
 import { sql } from "../pgCompat";
 import {
   MAX_ACTIVE_TOKENS,
@@ -27,17 +28,35 @@ function asRow(r: Record<string, unknown>): McpTokenRow {
   };
 }
 
-export async function createToken(
+type Db = ReturnType<typeof postgres>;
+
+async function mintToken(
   slackId: string,
   labelRaw: unknown,
   ttlDaysRaw: unknown,
-): Promise<{ token: string; row: McpTokenRow }> {
+  db: Db,
+  replaceSameLabel: boolean,
+): Promise<{ token: string; row: McpTokenRow; revoked: number }> {
   const label = cleanLabel(labelRaw);
   if (!label) throw new Error("Give the token a name so you can recognise it later.");
   const token = generateToken();
   const days = clampTtlDays(ttlDaysRaw);
-  const row = await sql.begin(async (tx) => {
+  const { row, revoked } = await db.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(hashtext(${"mcp_tokens:" + slackId}))`;
+    // Reconnecting an OAuth client revokes its earlier token for the same
+    // label inside this transaction, so reconnects never run into the
+    // active-token cap. If the cap check below still fails, the whole
+    // transaction (revocation included) rolls back. Manually minted tokens
+    // keep the cap exactly as before.
+    let revoked = 0;
+    if (replaceSameLabel) {
+      const gone = await tx`
+        update mcp_tokens set revoked_at = now(), revoked_by = ${slackId}
+         where slack_id = ${slackId} and label = ${label}
+           and revoked_at is null and expires_at > now()
+        returning id`;
+      revoked = gone.length;
+    }
     const [{ n }] = await tx`
       select count(*)::int as n from mcp_tokens
       where slack_id = ${slackId} and revoked_at is null and expires_at > now()`;
@@ -49,9 +68,32 @@ export async function createToken(
       values (${slackId}, ${label}, ${hashToken(token)}, ${tokenPrefix(token)},
               now() + (${days} * interval '1 day'))
       returning id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at`;
-    return asRow(rows[0]!);
+    return { row: asRow(rows[0]!), revoked };
   });
+  return { token, row, revoked };
+}
+
+export async function createToken(
+  slackId: string,
+  labelRaw: unknown,
+  ttlDaysRaw: unknown,
+  db: Db = sql,
+): Promise<{ token: string; row: McpTokenRow }> {
+  const { token, row } = await mintToken(slackId, labelRaw, ttlDaysRaw, db, false);
   return { token, row };
+}
+
+// Mints a token under `label`, first revoking that person's still-active
+// tokens with the same label (atomically, in the same transaction). Used for
+// OAuth reconnects: every approval mints a fresh token, and without the
+// revocation a sixth reconnect would hit the 5-token cap and fail.
+export async function createTokenReplacingLabel(
+  slackId: string,
+  labelRaw: unknown,
+  ttlDaysRaw: unknown,
+  db: Db = sql,
+): Promise<{ token: string; row: McpTokenRow; revoked: number }> {
+  return mintToken(slackId, labelRaw, ttlDaysRaw, db, true);
 }
 
 export async function listTokensFor(slackId: string): Promise<McpTokenRow[]> {

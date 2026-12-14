@@ -53,6 +53,21 @@ const nextConfig: NextConfig = {
           { key: "Strict-Transport-Security", value: "max-age=15552000; includeSubDomains" },
         ],
       },
+      {
+        // Must come AFTER the "/:path*" entry above: when two config headers
+        // set the same key for a path, the last one wins. The consent page
+        // POSTs and is then redirected to the client's callback (Claude or a
+        // loopback app); Chrome applies the originating page's form-action to
+        // that redirect, so the global form-action 'self' would block Allow
+        // from ever returning to the client. form-action here names exactly
+        // the trusted redirect hosts (lib/mcp/oauth.ts:
+        // REDIRECT_FORM_ACTION_SOURCES); everything else keeps the global
+        // policy above.
+        source: "/oauth/authorize",
+        headers: [
+          { key: "Content-Security-Policy", value: "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self' https://claude.ai https://claude.com http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-ancestors 'none'" },
+        ],
+      },
     ];
   },
 };

@@ -5,7 +5,7 @@ import { accessFor } from "@/lib/guard";
 import { authenticateMcp, createTokenLimiter } from "@/lib/mcp/auth";
 import { findTokenByHash, touchToken } from "@/lib/mcp/tokenStore";
 import { registerMcpTools } from "@/lib/mcp/tools";
-import { baseUrl } from "@/lib/mcp/oauthRoutes";
+import { mcpWwwAuthenticate } from "@/lib/mcp/oauthRoutes";
 import type { AdminAccess } from "@/lib/roles";
 
 // Staff MCP endpoint (Streamable HTTP, stateless, JSON responses). Auth is a
@@ -78,8 +78,11 @@ async function handle(request: Request): Promise<Response> {
       );
     }
     // The resource_metadata pointer is how an OAuth-capable client finds the
-    // sign-in server (RFC 9728), so it can start Connect on its own.
-    const challenge = `Bearer realm="pixl-mcp", resource_metadata="${baseUrl()}/.well-known/oauth-protected-resource"`;
+    // sign-in server (RFC 9728), so it can start Connect on its own. When no
+    // base URL is configured this falls back to the request origin, and if
+    // even that is unavailable the pointer is omitted — an unset BASE_URL
+    // must never turn this 401 into a 500.
+    const challenge = mcpWwwAuthenticate(request);
     return reject(auth.status, auth.error, auth.status === 401 ? { "www-authenticate": challenge } : {});
   }
 

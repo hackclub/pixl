@@ -1,9 +1,16 @@
 import { audit } from "@/lib/audit";
 import { accessFor } from "@/lib/guard";
-import { hashCode, isTrustedClientRedirect, OAUTH_TOKEN_TTL_DAYS, validateRedirectUri, verifyPkce } from "@/lib/mcp/oauth";
+import {
+  codeMatches,
+  hashCode,
+  isTrustedClientRedirect,
+  OAUTH_TOKEN_TTL_DAYS,
+  oauthTokenLabel,
+  validateRedirectUri,
+} from "@/lib/mcp/oauth";
 import { noStore, oauthError } from "@/lib/mcp/oauthRoutes";
-import { createToken } from "@/lib/mcp/tokenStore";
-import { consumeCode, findClient } from "@/lib/mcp/oauthStore";
+import { createTokenReplacingLabel } from "@/lib/mcp/tokenStore";
+import { consumeCode, findClient, findCode } from "@/lib/mcp/oauthStore";
 
 // Token endpoint: exchanges a single-use code (plus its PKCE verifier) for an
 // ordinary staff MCP token. The role is checked again here, so a person who
@@ -31,26 +38,40 @@ export async function POST(req: Request): Promise<Response> {
   const client = await findClient(clientId);
   if (!client || !isTrustedClientRedirect(redirectUri)) return oauthError("invalid_client", "Unknown client.", 401);
 
-  // Consumed before any check, so a stolen code is burned by the first try.
-  const row = await consumeCode(hashCode(code));
-  if (!row) return oauthError("invalid_grant", "This code is unknown, used or expired.");
-  if (row.client_id !== clientId || row.redirect_uri !== redirectUri || !verifyPkce(verifier, row.code_challenge)) {
+  // Look the code up without burning it, and verify client, redirect and
+  // PKCE verifier first: a wrong verifier (or a mistyped redirect) must not
+  // consume a legitimate code. Only a verified attempt marks it used, and
+  // consumeCode is atomic, so a verified code still redeems exactly once.
+  const candidate = await findCode(hashCode(code));
+  if (!candidate) return oauthError("invalid_grant", "This code is unknown, used or expired.");
+  if (!codeMatches(candidate, clientId, redirectUri, verifier)) {
     return oauthError("invalid_grant", "The code does not match this client, redirect or PKCE verifier.");
   }
 
-  const access = await accessFor({ slackId: row.slack_id, name: row.slack_id, exp: 0 });
+  const access = await accessFor({ slackId: candidate.slack_id, name: candidate.slack_id, exp: 0 });
   if (!access) return oauthError("access_denied", "This account no longer has a Pixl staff role.", 403);
 
+  const row = await consumeCode(hashCode(code));
+  if (!row || !codeMatches(row, clientId, redirectUri, verifier)) {
+    return oauthError("invalid_grant", "This code is unknown, used or expired.");
+  }
+
+  // Minting replaces this person's earlier OAuth token for the same redirect
+  // host (label "OAuth: <host>"), so reconnecting past the 5-token cap keeps
+  // working; manually minted tokens still count against the cap.
   let minted;
   try {
-    minted = await createToken(row.slack_id, `OAuth: ${new URL(redirectUri).host}`, OAUTH_TOKEN_TTL_DAYS);
+    minted = await createTokenReplacingLabel(row.slack_id, oauthTokenLabel(redirectUri), OAUTH_TOKEN_TTL_DAYS);
   } catch (e) {
-    // The only expected failure is the 5-token cap.
+    // The only expected failure is the 5-token cap (filled by manual tokens).
     await audit({ action: "mcp.oauth_token", result: "denied", slackId: row.slack_id, target: `client:${clientId}`, meta: { reason: "token_limit" } }, req);
     return oauthError("access_denied", e instanceof Error ? e.message : "Could not create a token.", 403);
   }
 
-  await audit({ action: "mcp.oauth_token", result: "ok", slackId: row.slack_id, target: `client:${clientId}` }, req);
+  await audit(
+    { action: "mcp.oauth_token", result: "ok", slackId: row.slack_id, target: `client:${clientId}`, meta: { revoked_previous: minted.revoked } },
+    req,
+  );
   return Response.json(
     {
       access_token: minted.token,

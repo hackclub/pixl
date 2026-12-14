@@ -10,6 +10,7 @@ import {
   isTrustedClientRedirect,
   newCode,
   parseAuthorizeParams,
+  REDIRECT_FORM_ACTION_SOURCES,
   redirectWith,
   validateRedirectUri,
   safeEqual,
@@ -37,7 +38,14 @@ function page(title: string, body: string, status = 200): Response {
       ...noStore,
       "content-type": "text/html; charset=utf-8",
       "x-frame-options": "DENY",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      // form-action must name the trusted redirect hosts (Claude, loopback):
+      // Chrome applies this page's form-action to the redirect following the
+      // consent POST, so 'self' alone would block Allow from ever returning
+      // to the client. See REDIRECT_FORM_ACTION_SOURCES. The consent POST's
+      // own response carries the next.config.ts CSP for /oauth/authorize
+      // instead of this page's, so that config entry repeats the same
+      // exemption for the redirect response itself.
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${REDIRECT_FORM_ACTION_SOURCES}; frame-ancestors 'none'; base-uri 'none'`,
     },
   });
 }
@@ -87,7 +95,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       maxAge: 600,
       path: "/",
     });
-    return NextResponse.redirect(`${baseUrl()}/api/auth/login`);
+    const base = baseUrl(req) ?? req.nextUrl.origin;
+    return NextResponse.redirect(`${base}/api/auth/login`);
   }
 
   const access = await accessFor(session);
@@ -124,7 +133,18 @@ ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 export async function POST(req: NextRequest): Promise<Response> {
   // A form post from our own consent page always carries our Origin.
   const origin = req.headers.get("origin");
-  if (!origin || origin !== new URL(baseUrl()).origin) return errorPage("This request came from somewhere else.", 403);
+  const expectedOrigin = (() => {
+    const base = baseUrl(req);
+    if (base) {
+      try {
+        return new URL(base).origin;
+      } catch {
+        // fall through to the request's own origin
+      }
+    }
+    return req.nextUrl.origin;
+  })();
+  if (!origin || origin !== expectedOrigin) return errorPage("This request came from somewhere else.", 403);
 
   const form = await req.formData();
   const get = (k: string) => {
