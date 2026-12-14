@@ -67,6 +67,25 @@ describe("staff MCP over the real SDK handler", () => {
     expect(json.result.content[0].text).toContain("U0REV");
   });
 
+  test("resources/list offers whoami and stats to any staff role", async () => {
+    const helper = access("U0HELP", { ...base, isHelper: true });
+    const { status, json } = await rpc(helper, { jsonrpc: "2.0", id: 1, method: "resources/list", params: {} });
+    expect(status).toBe(200);
+    const uris = (json.result.resources as { uri: string }[]).map((r) => r.uri);
+    expect(uris).toContain("pixl://whoami");
+    expect(uris).toContain("pixl://stats");
+  });
+
+  test("resources/read returns the caller's whoami payload", async () => {
+    const helper = access("U0HELP", { ...base, isHelper: true });
+    const { json } = await rpc(helper, { jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: "pixl://whoami" } });
+    const text = (json.result.contents as { text: string }[])[0]!.text;
+    const payload = JSON.parse(text) as { slack_id: string; helper: boolean; tools: string[] };
+    expect(payload.slack_id).toBe("U0HELP");
+    expect(payload.helper).toBe(true);
+    expect(payload.tools).toContain("pixl_whoami");
+  });
+
   test("bad arguments are rejected before any query runs", async () => {
     const owner = access("U0OWNER", { ...base, ownerIds: ["U0OWNER"] });
     let ran = false;

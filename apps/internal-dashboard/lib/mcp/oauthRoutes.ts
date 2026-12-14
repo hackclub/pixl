@@ -16,9 +16,19 @@ export function configuredBaseUrl(): string | null {
   return base.replace(/\/+$/, "");
 }
 
+let warnedMissingBaseUrl = false;
+
 export function baseUrl(req?: Request | null): string | null {
   const configured = configuredBaseUrl();
   if (configured) return configured;
+  if (!warnedMissingBaseUrl && process.env.NODE_ENV === "production") {
+    // Discovery falling back to the request origin can silently point
+    // clients at an internal host behind an ingress that rewrites Host.
+    // BASE_URL is the intended production configuration: make its absence
+    // loud (once per process), not a silent Connect failure.
+    warnedMissingBaseUrl = true;
+    console.warn("[oauth] BASE_URL is not set in production; falling back to the request origin for discovery");
+  }
   if (!req) return null;
   try {
     return new URL(req.url).origin;
@@ -34,8 +44,8 @@ export function baseUrl(req?: Request | null): string | null {
 export function mcpWwwAuthenticate(req: Request): string {
   const base = baseUrl(req);
   return base
-    ? `Bearer realm="pixl-mcp", resource_metadata="${base}/.well-known/oauth-protected-resource"`
-    : `Bearer realm="pixl-mcp"`;
+    ? `Bearer realm="pixl-mcp", resource_metadata="${base}/.well-known/oauth-protected-resource", scope="mcp"`
+    : `Bearer realm="pixl-mcp", scope="mcp"`;
 }
 
 // RFC 9728 protected-resource metadata, served at both
@@ -49,6 +59,7 @@ export function protectedResourceResponse(req: Request): Response {
     authorization_servers: [base],
     bearer_methods_supported: ["header"],
     resource_name: "Pixl staff MCP",
+    scopes_supported: ["mcp"],
   });
 }
 
@@ -70,6 +81,7 @@ export function authorizationServerResponse(req: Request): Response {
     grant_types_supported: ["authorization_code"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
+    revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: ["mcp"],
   });
 }

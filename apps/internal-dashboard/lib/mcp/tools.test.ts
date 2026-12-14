@@ -14,6 +14,7 @@ const owner = access("U0OWNER", { ownerIds: ["U0OWNER"] });
 const reviewer = access("U0REVIEW", { adminPermissions: ["review"] });
 const hwReviewer = access("U0HW", { adminPermissions: ["review", "review_hardware_only"] });
 const fraudOnly = access("U0FRAUD", { adminPermissions: ["fraud_review"] });
+const secondPass = access("U0SECOND", { adminPermissions: ["review"], secondPassIds: ["U0SECOND"] });
 const helper = access("U0HELP", { isHelper: true });
 const fulfiller = access("U0FULFIL", { isFulfiller: true });
 
@@ -46,9 +47,18 @@ describe("tool visibility follows the role", () => {
     for (const t of ["tickets_open", "review_queue_list", "owner_team"]) expect(n).not.toContain(t);
   });
 
-  test("a fraud-only reviewer gets no queue tools", () => {
+  test("a fraud-only reviewer gets the fraud queue but no review queue tools", () => {
     const n = names(fraudOnly);
-    for (const t of ["review_queue_list", "review_queue_summary", "review_project_evidence"]) expect(n).not.toContain(t);
+    expect(n).toContain("fraud_queue");
+    for (const t of ["review_queue_list", "review_queue_summary", "review_project_evidence", "spotcheck_queue", "proposed_bans_queue"]) expect(n).not.toContain(t);
+  });
+
+  test("a final reviewer gets spotcheck, proposed-bans and fraud queues", () => {
+    // Roles semantics: canFraudReview includes final reviewers (lib/roles.ts).
+    const n = names(secondPass);
+    expect(n).toContain("spotcheck_queue");
+    expect(n).toContain("proposed_bans_queue");
+    expect(n).toContain("fraud_queue");
   });
 
   test("only an owner gets the owner tools", () => {
@@ -64,12 +74,16 @@ describe("tool visibility follows the role", () => {
 // A minimal stand-in for McpServer that records registrations.
 function fakeServer() {
   const handlers = new Map<string, (args: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>>();
+  const resources = new Map<string, (u: URL) => Promise<{ contents: { uri: string; text: string }[] }>>();
   const server = {
     registerTool(name: string, _config: unknown, cb: (args: unknown) => Promise<never>) {
       handlers.set(name, cb);
     },
+    registerResource(_name: string, uri: string, _config: unknown, cb: (u: URL) => Promise<{ contents: { uri: string; text: string }[] }>) {
+      resources.set(uri, cb);
+    },
   };
-  return { server: server as never, handlers };
+  return { server: server as never, handlers, resources };
 }
 
 describe("registerMcpTools", () => {
@@ -79,9 +93,46 @@ describe("registerMcpTools", () => {
     expect([...handlers.keys()].sort()).toEqual(names(helper).sort());
   });
 
+  test("registers whoami and stats resources and audits reads like tool calls", async () => {
+    const events: McpCallEvent[] = [];
+    const { server, resources } = fakeServer();
+    registerMcpTools(server, helper, { onCall: (e) => events.push(e), query: async () => [] });
+    expect([...resources.keys()].sort()).toEqual(["pixl://stats", "pixl://whoami"]);
+
+    const out = await resources.get("pixl://whoami")!(new URL("pixl://whoami"));
+    const payload = JSON.parse(out.contents[0]!.text) as { slack_id: string };
+    expect(payload.slack_id).toBe(helper.session.slackId);
+    expect(events).toEqual([{ tool: "resource:pixl://whoami", result: "ok", target: null }]);
+  });
+
+  test("staff-wide project reads are denied to helpers at run level and scoped to later stages for fraud-only", async () => {
+    const deniedServer = fakeServer();
+    registerMcpTools(deniedServer.server, helper, { onCall: () => {}, query: async () => [] });
+    const denied = await deniedServer.handlers.get("pixl_search_projects")!({});
+    expect(denied.isError).toBe(true);
+    expect(denied.content[0]!.text).toContain("reviewer or fraud reviewer");
+
+    let seenParams: readonly unknown[] = [];
+    const fraudServer = fakeServer();
+    registerMcpTools(fraudServer.server, fraudOnly, {
+      onCall: () => {},
+      query: async (_text, params = []) => {
+        seenParams = params;
+        return [];
+      },
+    });
+    const ok = await fraudServer.handlers.get("pixl_search_projects")!({});
+    expect(ok.isError).not.toBe(true);
+    // Last param is onlyLaterStages: fraud-only searches see later stages only.
+    expect(seenParams[seenParams.length - 1]).toBe(true);
+  });
+
   test("only the explicitly marked tools write, only owners get them, and clients are told", () => {
     const registered = new Map<string, { annotations: { readOnlyHint: boolean; destructiveHint: boolean } }>();
-    const server = { registerTool: (n: string, config: never) => void registered.set(n, config) };
+    const server = {
+      registerTool: (n: string, config: never) => void registered.set(n, config),
+      registerResource: () => {},
+    };
     registerMcpTools(server as never, owner, { onCall: () => {}, query: async () => [] });
     expect(registered.size).toBe(names(owner).length);
     const writers = TOOLS.filter((t) => t.write).map((t) => t.name);
@@ -90,7 +141,9 @@ describe("registerMcpTools", () => {
     expect(writers).toEqual(["pixels_adjust", "player_notify", "player_dm", "ban_player", "ban_lift"]);
     for (const [n, c] of registered) {
       expect(c.annotations.readOnlyHint).toBe(!writers.includes(n));
-      expect(c.annotations.destructiveHint).toBe(writers.includes(n));
+      // Destructive only where the write can remove/deduct: bans and pixel
+      // adjustments (which include deductions). Notify/DM/unban are additive.
+      expect(c.annotations.destructiveHint).toBe(["pixels_adjust", "ban_player"].includes(n));
     }
     for (const a of [reviewer, helper, fulfiller, fraudOnly])
       for (const w of writers) expect(names(a)).not.toContain(w);
@@ -154,9 +207,9 @@ describe("registerMcpTools", () => {
       query: async (_t, p) => (seen.push([...(p ?? [])]), []),
     });
     await handlers.get("pixl_search_projects")!({});
-    expect(seen[0]!.slice(-2)).toEqual(["hardware", false]);
+    expect(seen[0]!.slice(-3)).toEqual(["hardware", false, false]);
     await handlers.get("pixl_project")!({ id: 5 });
-    expect(seen[1]!.slice(1)).toEqual(["hardware", false]);
+    expect(seen[1]!.slice(1)).toEqual(["hardware", false, false]);
   });
 
   // A fake database for pixels_adjust: records every statement, tracks used tags.
@@ -170,7 +223,8 @@ describe("registerMcpTools", () => {
       if (text.includes("from shop_orders")) return [{ id: 7, item_name: "Bambu A1", price: 400 }];
       if (text.includes("sum(abs(amount))")) return [{ n: opts.usedToday ?? 0 }];
       if (text.includes("created_by like $1 and created_at")) {
-        const pat = String(params[0]).replace("MCP (%) #", "").replace(" %", "");
+        // Unescape LIKE escapes (%, _, \) the way Postgres would match them.
+        const pat = String(params[0]).replace("MCP (%) #", "").replace(" %", "").replace(/\\([\\%_])/g, "$1");
         return ledger.some((c) => c.includes(`#${pat} `)) ? [{ one: 1 }] : [];
       }
       if (text.includes("adjust_user_pixels")) {
@@ -286,7 +340,7 @@ describe("registerMcpTools", () => {
     const query: McpQuery = async (text, params = []) => {
       statements.push(text);
       if (text.startsWith("select 1 from mod_actions")) {
-        const tag = String(params[0]).replace("MCP (%) #", "");
+        const tag = String(params[0]).replace("MCP (%) #", "").replace(/\\([\\%_])/g, "$1");
         return actors.some((a) => a.endsWith(`#${tag}`)) ? [{ one: 1 }] : [];
       }
       if (text.includes("select count(*)::int as n from mod_actions")) return [{ n: opts.bansToday ?? 0 }];

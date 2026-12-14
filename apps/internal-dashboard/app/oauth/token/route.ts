@@ -5,6 +5,7 @@ import { createKeyLimiter } from "@/lib/mcp/auth";
 import {
   codeMatches,
   hashCode,
+  isAllowedScope,
   isTrustedClientRedirect,
   OAUTH_TOKEN_TTL_DAYS,
   oauthTokenLabel,
@@ -12,8 +13,8 @@ import {
 } from "@/lib/mcp/oauth";
 import { MAX_ACTIVE_TOKENS } from "@/lib/mcp/tokens";
 import { baseUrl, noStore, oauthError } from "@/lib/mcp/oauthRoutes";
-import { activeCountExcludingLabel, createTokenReplacingLabel } from "@/lib/mcp/tokenStore";
-import { consumeCode, findClient, findCode } from "@/lib/mcp/oauthStore";
+import { activeCountExcludingLabel, createTokenReplacingLabel, revokeActiveTokensByLabel } from "@/lib/mcp/tokenStore";
+import { consumeCode, findClient, findCode, findUsedCode } from "@/lib/mcp/oauthStore";
 
 // Token endpoint: exchanges a single-use code (plus its PKCE verifier) for an
 // ordinary staff MCP token. The role is checked again here, so a person who
@@ -50,6 +51,9 @@ async function exchange(req: Request): Promise<Response> {
   if (!code || code.length > 200 || !clientId || !redirectUri) {
     return oauthError("invalid_request", "code, client_id, redirect_uri and code_verifier are required.");
   }
+  if (!isAllowedScope(form.get("scope"))) {
+    return oauthError("invalid_scope", "Only the mcp scope is supported.");
+  }
   // RFC 8707: a resource indicator naming anything other than this MCP
   // endpoint is refused (trailing slashes normalized).
   const resource = form.get("resource");
@@ -66,7 +70,22 @@ async function exchange(req: Request): Promise<Response> {
   // consume a legitimate code. Only a verified attempt marks it used, and
   // consumeCode is atomic, so a verified code still redeems exactly once.
   const candidate = await findCode(hashCode(code));
-  if (!candidate) return oauthError("invalid_grant", "This code is unknown, used or expired.");
+  if (!candidate) {
+    // Reuse detection (RFC 6749 §10.5): a code that was already consumed and
+    // is presented again may have leaked — cut off the tokens minted for
+    // this person's flow from that redirect host, then answer as usual.
+    // (A legitimate retry after a lost token response lands here too; its
+    // code is already dead either way, and reconnecting mints fresh.)
+    const used = await findUsedCode(hashCode(code));
+    if (used) {
+      const revoked = await revokeActiveTokensByLabel(used.slack_id, oauthTokenLabel(used.redirect_uri));
+      await audit(
+        { action: "mcp.oauth_code_reuse", result: "denied", slackId: used.slack_id, target: `client:${used.client_id}`, meta: { revoked_tokens: revoked } },
+        req,
+      );
+    }
+    return oauthError("invalid_grant", "This code is unknown, used or expired.");
+  }
   if (!codeMatches(candidate, clientId, redirectUri, verifier)) {
     // A real code was presented but did not match: worth an audit trail.
     // (Unknown codes above are not audited — anyone can send those.)

@@ -97,8 +97,13 @@ export async function GET(req: NextRequest): Promise<Response> {
   }
   if (!client) return errorPage("This app is not registered with Pixl. Reconnect from your app.");
   if (!parsed.ok) {
+    // iss (RFC 9207) names the authorization server that produced this response.
     return NextResponse.redirect(
-      redirectWith(req.nextUrl.searchParams.get("redirect_uri")!, { error: parsed.error }, req.nextUrl.searchParams.get("state")),
+      redirectWith(
+        req.nextUrl.searchParams.get("redirect_uri")!,
+        { error: parsed.error, ...(base ? { iss: base } : {}) },
+        req.nextUrl.searchParams.get("state"),
+      ),
     );
   }
   const { request } = parsed;
@@ -168,6 +173,7 @@ ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
+  const issBase = baseUrl(req);
   const ip = clientIp((n) => req.headers.get(n));
   if ((ip && !perIpAuthorizeLimiter(ip)) || !globalAuthorizeLimiter("all")) {
     return errorPage("Too many authorization requests. Wait a minute, then reconnect from your app.", 429);
@@ -236,7 +242,10 @@ export async function POST(req: NextRequest): Promise<Response> {
   // would make the browser replay the POST — consent form body, CSRF token
   // included — to the client's callback, which typically only accepts GET.
   if (!parsed.ok) {
-    return NextResponse.redirect(redirectWith(params.get("redirect_uri")!, { error: parsed.error }, params.get("state")), { status: 303 });
+    return NextResponse.redirect(
+      redirectWith(params.get("redirect_uri")!, { error: parsed.error, ...(issBase ? { iss: issBase } : {}) }, params.get("state")),
+      { status: 303 },
+    );
   }
   const { request } = parsed;
 
@@ -253,7 +262,10 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   if (get("decision") !== "allow") {
     await audit({ action: "mcp.oauth_denied", result: "denied", slackId: session.slackId, target: `client:${client.client_id}` }, req);
-    return NextResponse.redirect(redirectWith(request.redirectUri, { error: "access_denied" }, request.state), { status: 303 });
+    return NextResponse.redirect(
+      redirectWith(request.redirectUri, { error: "access_denied", ...(issBase ? { iss: issBase } : {}) }, request.state),
+      { status: 303 },
+    );
   }
 
   const code = newCode();
@@ -268,5 +280,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
   }
   await audit({ action: "mcp.oauth_approved", result: "ok", slackId: session.slackId, target: `client:${client.client_id}` }, req);
-  return NextResponse.redirect(redirectWith(request.redirectUri, { code }, request.state), { status: 303, headers: noStore });
+  return NextResponse.redirect(
+    redirectWith(request.redirectUri, { code, ...(issBase ? { iss: issBase } : {}) }, request.state),
+    { status: 303, headers: noStore },
+  );
 }

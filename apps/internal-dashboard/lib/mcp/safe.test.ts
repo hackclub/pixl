@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  escapeLikePattern,
   getPlayer,
   getProject,
   loadStats,
+  safeText,
   searchProjects,
   toSafePlayer,
   toSafeProject,
@@ -98,6 +100,18 @@ function expectNoSecrets(value: unknown): void {
   }
 }
 
+describe("safeText and LIKE escaping", () => {
+  test("strips direction marks, zero-width characters and the BOM", () => {
+    expect(safeText("a\u200fb\u200ec\u2060d\ufeffe\u200b", 100)).toBe("abcde");
+    expect(safeText("x\u202ey", 100)).toBe("xy");
+  });
+
+  test("escapeLikePattern escapes %, _ and backslash for literal matching", () => {
+    expect(escapeLikePattern("100%_done\\")).toBe("100\\%\\_done\\\\");
+    expect(escapeLikePattern("plain")).toBe("plain");
+  });
+});
+
 describe("project serializer", () => {
   test("returns only allowlisted fields and no PII", () => {
     const safe = toSafeProject(dirtyRow, { includeDescription: true });
@@ -188,7 +202,7 @@ describe("queries", () => {
       query,
     );
 
-    expect(captured!.params).toEqual(["game", "approved", "2026-01-01T00:00:00.000Z", 5, null, true]);
+    expect(captured!.params).toEqual(["game", "approved", "2026-01-01T00:00:00.000Z", 5, null, true, false]);
     // Scope is applied in SQL, not after the fact.
     expect(captured!.text).toContain("p.kind = $5");
     expect(rows).toHaveLength(1);

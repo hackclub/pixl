@@ -40,6 +40,13 @@ export async function registerClient(
   await db`
     insert into mcp_oauth_clients (client_id, client_name, redirect_uris)
     values (${clientId}, ${name}, ${JSON.stringify(redirectUris)}::jsonb)`;
+  // Opportunistic sweep: registrations accumulate (one per Connect per
+  // client), so drop code-less clients older than 90 days. A client with
+  // any code row (recent flow, or not yet swept) is never touched here.
+  await db`
+    delete from mcp_oauth_clients c
+     where c.created_at < now() - interval '90 days'
+       and not exists (select 1 from mcp_oauth_codes x where x.client_id = c.client_id)`;
 }
 
 export async function findClient(clientId: string, db: Db = sql): Promise<McpOAuthClient | null> {
@@ -72,6 +79,19 @@ export async function findCode(codeHash: string, db: Db = sql): Promise<McpOAuth
   const rows = await db`
     select client_id, redirect_uri, code_challenge, slack_id from mcp_oauth_codes
      where code_hash = ${codeHash} and used_at is null and expires_at > now()
+     limit 1`;
+  const r = rows[0];
+  return r ? asCode(r as Record<string, unknown>) : null;
+}
+
+// Looks up an already-consumed code, for reuse detection: presenting a used
+// code again means the token endpoint should cut off the tokens minted from
+// that flow (see token/route.ts). Returns null when the code is unknown or
+// still unused.
+export async function findUsedCode(codeHash: string, db: Db = sql): Promise<McpOAuthCode | null> {
+  const rows = await db`
+    select client_id, redirect_uri, code_challenge, slack_id from mcp_oauth_codes
+     where code_hash = ${codeHash} and used_at is not null
      limit 1`;
   const r = rows[0];
   return r ? asCode(r as Record<string, unknown>) : null;
