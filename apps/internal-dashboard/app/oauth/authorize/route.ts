@@ -7,6 +7,7 @@ import {
   CODE_TTL_MS,
   escapeHtml,
   hashCode,
+  isTrustedClientRedirect,
   newCode,
   parseAuthorizeParams,
   redirectWith,
@@ -55,7 +56,9 @@ function roleNames(a: { isOwner: boolean; isReviewer: boolean; isHelper: boolean
 async function clientFor(sp: URLSearchParams) {
   const clientId = sp.get("client_id") ?? "";
   const redirectUri = validateRedirectUri(sp.get("redirect_uri"));
-  if (!clientId || !redirectUri) return null;
+  // Re-check trust on every use, so a client registered before the host rule
+  // tightened cannot keep receiving approvals.
+  if (!clientId || !redirectUri || !isTrustedClientRedirect(redirectUri)) return null;
   const client = await findClient(clientId);
   return client && client.redirect_uris.includes(redirectUri) ? client : null;
 }

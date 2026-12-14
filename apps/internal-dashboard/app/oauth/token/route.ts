@@ -1,6 +1,6 @@
 import { audit } from "@/lib/audit";
 import { accessFor } from "@/lib/guard";
-import { hashCode, OAUTH_TOKEN_TTL_DAYS, validateRedirectUri, verifyPkce } from "@/lib/mcp/oauth";
+import { hashCode, isTrustedClientRedirect, OAUTH_TOKEN_TTL_DAYS, validateRedirectUri, verifyPkce } from "@/lib/mcp/oauth";
 import { noStore, oauthError } from "@/lib/mcp/oauthRoutes";
 import { createToken } from "@/lib/mcp/tokenStore";
 import { consumeCode, findClient } from "@/lib/mcp/oauthStore";
@@ -29,7 +29,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const client = await findClient(clientId);
-  if (!client) return oauthError("invalid_client", "Unknown client.", 401);
+  if (!client || !isTrustedClientRedirect(redirectUri)) return oauthError("invalid_client", "Unknown client.", 401);
 
   // Consumed before any check, so a stolen code is burned by the first try.
   const row = await consumeCode(hashCode(code));
