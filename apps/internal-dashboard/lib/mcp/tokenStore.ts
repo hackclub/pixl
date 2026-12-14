@@ -96,6 +96,22 @@ export async function createTokenReplacingLabel(
   return mintToken(slackId, labelRaw, ttlDaysRaw, db, true);
 }
 
+// How many of this person's active tokens would still count against the cap
+// if the same-label tokens were revoked — i.e. the cap pre-check for
+// createTokenReplacingLabel, used before consuming an OAuth code so a
+// cap-full failure does not burn it.
+export async function activeCountExcludingLabel(
+  slackId: string,
+  labelRaw: unknown,
+  db: Db = sql,
+): Promise<number> {
+  const label = cleanLabel(labelRaw);
+  const [{ n }] = await db`
+    select count(*)::int as n from mcp_tokens
+     where slack_id = ${slackId} and revoked_at is null and expires_at > now() and label <> ${label}`;
+  return Number(n);
+}
+
 export async function listTokensFor(slackId: string): Promise<McpTokenRow[]> {
   const rows = await sql`
     select id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at from mcp_tokens
@@ -113,15 +129,15 @@ export async function listActiveTokens(): Promise<McpTokenRow[]> {
   return rows.map(asRow);
 }
 
-export async function findTokenByHash(hash: string): Promise<McpTokenRow | null> {
-  const rows = await sql`select id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at from mcp_tokens where token_hash = ${hash} limit 1`;
+export async function findTokenByHash(hash: string, db: Db = sql): Promise<McpTokenRow | null> {
+  const rows = await db`select id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at from mcp_tokens where token_hash = ${hash} limit 1`;
   return rows[0] ? asRow(rows[0]) : null;
 }
 
 // Revokes one token. A non-owner can only revoke their own. Returns whether a
 // live token was actually revoked.
-export async function revokeToken(id: number, byslackId: string, isOwner: boolean): Promise<boolean> {
-  const rows = await sql`
+export async function revokeToken(id: number, byslackId: string, isOwner: boolean, db: Db = sql): Promise<boolean> {
+  const rows = await db`
     update mcp_tokens
        set revoked_at = now(), revoked_by = ${byslackId}
      where id = ${id} and revoked_at is null

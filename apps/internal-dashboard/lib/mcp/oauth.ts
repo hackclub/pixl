@@ -5,7 +5,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 // dynamic client registration, public clients (no secret) and no refresh
 // tokens: a person reconnects when their 30-day token runs out.
 
-export const CODE_TTL_MS = 60_000;
+// 5 minutes: RFC 6749 caps authorization-code lifetime at 10 minutes. Long
+// enough for a slow callback or a retry after a lost response; the code is
+// still single-use and PKCE-bound, so the replay window stays small.
+export const CODE_TTL_MS = 300_000;
 export const OAUTH_TOKEN_TTL_DAYS = 30;
 export const MAX_REDIRECT_URIS = 5;
 export const MAX_CLIENT_NAME = 80;
@@ -93,7 +96,13 @@ export function codeMatches(
 
 export function cleanClientName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const name = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, MAX_CLIENT_NAME);
+  // Strip C0/C1 controls plus format characters that can spoof the displayed
+  // name: zero-width space/joiners, bidi controls (U+202A–U+202E,
+  // U+2066–U+2069) and the byte-order mark.
+  const name = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "")
+    .trim()
+    .slice(0, MAX_CLIENT_NAME);
   return name.length > 0 ? name : null;
 }
 
@@ -130,14 +139,28 @@ export type AuthorizeParse =
   | { ok: true; request: AuthorizeRequest }
   | { ok: false; error: string; redirectable: boolean };
 
+const trimSlashes = (s: string) => s.replace(/\/+$/, "");
+
 // Validates the authorization request's own fields. `redirectable` says
 // whether the client and redirect URI are trustworthy enough to send an error
 // back to them; if not, the error must be shown to the person instead.
-export function parseAuthorizeParams(sp: URLSearchParams): AuthorizeParse {
+// When `expectedResource` is given (the MCP endpoint URL from the protected
+// resource metadata), a `resource` parameter (RFC 8707) naming anything else
+// is refused; a `scope` naming anything beyond the one scope we issue is
+// refused either way.
+export function parseAuthorizeParams(sp: URLSearchParams, expectedResource?: string): AuthorizeParse {
   const clientId = sp.get("client_id") ?? "";
   const redirectUri = validateRedirectUri(sp.get("redirect_uri"));
   if (!clientId || clientId.length > 80) return { ok: false, error: "invalid_client", redirectable: false };
   if (!redirectUri) return { ok: false, error: "invalid_redirect_uri", redirectable: false };
+  const scope = sp.get("scope");
+  if (scope !== null && scope.trim() !== "" && scope.trim().split(/\s+/).some((s) => s !== "mcp")) {
+    return { ok: false, error: "invalid_scope", redirectable: true };
+  }
+  const resource = sp.get("resource");
+  if (resource !== null && expectedResource && trimSlashes(resource) !== trimSlashes(expectedResource)) {
+    return { ok: false, error: "invalid_target", redirectable: true };
+  }
   const state = sp.get("state");
   if (state !== null && state.length > MAX_STATE_LENGTH) {
     return { ok: false, error: "invalid_request", redirectable: true };

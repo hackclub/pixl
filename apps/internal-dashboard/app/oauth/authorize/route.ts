@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { audit } from "@/lib/audit";
-import { clientIp } from "@/lib/auditTarget";
+import { clientIp, errorCode } from "@/lib/auditTarget";
 import { accessFor } from "@/lib/guard";
 import { createKeyLimiter } from "@/lib/mcp/auth";
 import { getSession } from "@/lib/session";
@@ -80,14 +80,21 @@ async function clientFor(sp: URLSearchParams) {
 }
 
 export async function GET(req: NextRequest): Promise<Response> {
-  const ip = clientIp((n) => req.headers.get(n)) ?? "unknown";
-  if (!perIpAuthorizeLimiter(ip) || !globalAuthorizeLimiter("all")) {
+  const ip = clientIp((n) => req.headers.get(n));
+  if ((ip && !perIpAuthorizeLimiter(ip)) || !globalAuthorizeLimiter("all")) {
     return errorPage("Too many authorization requests. Wait a minute, then reconnect from your app.", 429);
   }
   // Client and redirect must be registered before anything is sent to them,
   // errors included, or this page becomes an open redirect.
-  const parsed = parseAuthorizeParams(req.nextUrl.searchParams);
-  const client = parsed.ok || parsed.redirectable ? await clientFor(req.nextUrl.searchParams) : null;
+  const base = baseUrl(req);
+  const parsed = parseAuthorizeParams(req.nextUrl.searchParams, base ? `${base}/api/mcp` : undefined);
+  let client: Awaited<ReturnType<typeof clientFor>>;
+  try {
+    client = parsed.ok || parsed.redirectable ? await clientFor(req.nextUrl.searchParams) : null;
+  } catch (e) {
+    console.error("[oauth] client lookup failed", errorCode(e));
+    return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
+  }
   if (!client) return errorPage("This app is not registered with Pixl. Reconnect from your app.");
   if (!parsed.ok) {
     return NextResponse.redirect(
@@ -104,14 +111,21 @@ export async function GET(req: NextRequest): Promise<Response> {
       httpOnly: true,
       secure: true,
       sameSite: "lax",
-      maxAge: 600,
+      // 30 minutes: long enough to sign in and come back without the return
+      // path expiring under a slow sign-in.
+      maxAge: 1800,
       path: "/",
     });
-    const base = baseUrl(req) ?? req.nextUrl.origin;
-    return NextResponse.redirect(`${base}/api/auth/login`);
+    return NextResponse.redirect(`${base ?? req.nextUrl.origin}/api/auth/login`);
   }
 
-  const access = await accessFor(session);
+  let access: Awaited<ReturnType<typeof accessFor>>;
+  try {
+    access = await accessFor(session);
+  } catch (e) {
+    console.error("[oauth] role lookup failed", errorCode(e));
+    return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
+  }
   if (!access) return errorPage("Your Hack Club account has no Pixl staff role, so it can't connect.", 403);
 
   const csrf = crypto.randomUUID() + crypto.randomUUID();
@@ -120,7 +134,9 @@ export async function GET(req: NextRequest): Promise<Response> {
     httpOnly: true,
     secure: true,
     sameSite: "strict",
-    maxAge: 600,
+    // 30 minutes: a consent tab left open while reading should not expire
+    // into a dead end. The code issued on approval still lives only 5 minutes.
+    maxAge: 1800,
     path: "/oauth/authorize",
   });
 
@@ -130,15 +146,18 @@ export async function GET(req: NextRequest): Promise<Response> {
   }).join("");
   const host = new URL(request.redirectUri).host;
   const signedInAs = access.session.name ? `<dl><dt>Signed in as</dt><dd>${escapeHtml(access.session.name)}</dd></dl>` : "";
+  const accessText = access.isOwner
+    ? `Read Pixl as you (owner), including the owner write tools — pixel adjustments, player notifications and bans — each of which still needs its own confirmation before it runs. It never sees player personal details.`
+    : `Read Pixl as you (${escapeHtml(roleNames(access))}). It can't change anything, and it never sees player personal details.`;
   return page(
     "Connect to Pixl",
     `<h1>Connect "${escapeHtml(client.client_name)}" to Pixl?</h1>
 ${signedInAs}
 <dl>
-<dt>App</dt><dd>${escapeHtml(client.client_name)}</dd>
-<dt>Access</dt><dd>Read Pixl as you (${escapeHtml(roleNames(access))}). It can't change anything except through the owner tools your role allows, and it never sees player personal details.</dd>
+<dt>App</dt><dd>${escapeHtml(client.client_name)} <span class="muted">(name provided by the app — check the address below)</span></dd>
+<dt>Access</dt><dd>${accessText}</dd>
 <dt>Token</dt><dd>A 30-day token for this app. Connecting again replaces the previous token for ${escapeHtml(host)}, and you can revoke it any time on the <a href="/mcp">Pixl MCP page</a>.</dd>
-<dt>Returns you to</dt><dd>${escapeHtml(host)}</dd>
+<dt>Returns you to</dt><dd>${escapeHtml(request.redirectUri)}</dd>
 </dl>
 <form method="post" action="/oauth/authorize">
 ${hidden}<input type="hidden" name="csrf" value="${csrf}">
@@ -149,6 +168,14 @@ ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
+  const ip = clientIp((n) => req.headers.get(n));
+  if ((ip && !perIpAuthorizeLimiter(ip)) || !globalAuthorizeLimiter("all")) {
+    return errorPage("Too many authorization requests. Wait a minute, then reconnect from your app.", 429);
+  }
+  const declaredLength = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLength) && declaredLength > 16_384) {
+    return errorPage("That request was too large.", 413);
+  }
   // A form post from our own consent page always carries our Origin.
   const origin = req.headers.get("origin");
   const expectedOrigin = (() => {
@@ -164,7 +191,12 @@ export async function POST(req: NextRequest): Promise<Response> {
   })();
   if (!origin || origin !== expectedOrigin) return errorPage("This request came from somewhere else.", 403);
 
-  const form = await req.formData();
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return errorPage("That request was malformed. Reconnect from your app.", 400);
+  }
   const get = (k: string) => {
     const v = form.get(k);
     return typeof v === "string" ? v : null;
@@ -172,9 +204,19 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const jar = await cookies();
   const expected = jar.get(CSRF_COOKIE)?.value;
-  jar.delete(CSRF_COOKIE);
+  // Delete with the cookie's own path: a bare-name delete defaults to
+  // Path=/, which does not match this Path=/oauth/authorize cookie, so the
+  // token would survive and be reusable for its whole lifetime.
+  jar.delete({ name: CSRF_COOKIE, path: "/oauth/authorize" });
   const csrf = get("csrf");
-  if (!expected || !csrf || !safeEqual(expected, csrf)) return errorPage("This page expired. Reconnect from your app.", 403);
+  if (!expected || !csrf || !safeEqual(expected, csrf)) {
+    // Only a mismatch against a cookie we actually issued is a signal worth
+    // auditing; cookie-less junk posts are not (bounded by the limiter above).
+    if (expected) {
+      await audit({ action: "mcp.oauth_csrf", result: "denied", meta: { reason: "csrf_mismatch" } }, req);
+    }
+    return errorPage("This page expired. Reconnect from your app.", 403);
+  }
 
   const params = new URLSearchParams();
   for (const f of FIELDS) {
@@ -182,29 +224,49 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (v !== null) params.set(f, v);
   }
   const parsed = parseAuthorizeParams(params);
-  const client = parsed.ok || parsed.redirectable ? await clientFor(params) : null;
+  let client: Awaited<ReturnType<typeof clientFor>>;
+  try {
+    client = parsed.ok || parsed.redirectable ? await clientFor(params) : null;
+  } catch (e) {
+    console.error("[oauth] client lookup failed", errorCode(e));
+    return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
+  }
   if (!client) return errorPage("This app is not registered with Pixl. Reconnect from your app.");
+  // 303 (not Next's 307 default) for every redirect out of this POST: 307
+  // would make the browser replay the POST — consent form body, CSRF token
+  // included — to the client's callback, which typically only accepts GET.
   if (!parsed.ok) {
-    return NextResponse.redirect(redirectWith(params.get("redirect_uri")!, { error: parsed.error }, params.get("state")));
+    return NextResponse.redirect(redirectWith(params.get("redirect_uri")!, { error: parsed.error }, params.get("state")), { status: 303 });
   }
   const { request } = parsed;
 
   const session = await getSession();
   if (!session) return errorPage("Your sign-in expired. Reconnect from your app.", 401);
-  const access = await accessFor(session);
+  let access: Awaited<ReturnType<typeof accessFor>>;
+  try {
+    access = await accessFor(session);
+  } catch (e) {
+    console.error("[oauth] role lookup failed", errorCode(e));
+    return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
+  }
   if (!access) return errorPage("Your Hack Club account has no Pixl staff role, so it can't connect.", 403);
 
   if (get("decision") !== "allow") {
     await audit({ action: "mcp.oauth_denied", result: "denied", slackId: session.slackId, target: `client:${client.client_id}` }, req);
-    return NextResponse.redirect(redirectWith(request.redirectUri, { error: "access_denied" }, request.state));
+    return NextResponse.redirect(redirectWith(request.redirectUri, { error: "access_denied" }, request.state), { status: 303 });
   }
 
   const code = newCode();
-  await issueCode(
-    hashCode(code),
-    { client_id: client.client_id, redirect_uri: request.redirectUri, code_challenge: request.codeChallenge, slack_id: session.slackId },
-    CODE_TTL_MS,
-  );
+  try {
+    await issueCode(
+      hashCode(code),
+      { client_id: client.client_id, redirect_uri: request.redirectUri, code_challenge: request.codeChallenge, slack_id: session.slackId },
+      CODE_TTL_MS,
+    );
+  } catch (e) {
+    console.error("[oauth] code issue failed", errorCode(e));
+    return errorPage("Pixl is having trouble right now. Try again in a minute.", 503);
+  }
   await audit({ action: "mcp.oauth_approved", result: "ok", slackId: session.slackId, target: `client:${client.client_id}` }, req);
-  return NextResponse.redirect(redirectWith(request.redirectUri, { code }, request.state), { headers: noStore });
+  return NextResponse.redirect(redirectWith(request.redirectUri, { code }, request.state), { status: 303, headers: noStore });
 }

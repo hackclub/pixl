@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  cleanClientName,
+  CODE_TTL_MS,
   codeMatches,
   escapeHtml,
   hashCode,
@@ -110,6 +112,51 @@ describe("parseAuthorizeParams", () => {
     const p = GOOD_PARAMS();
     p.set("state", "s".repeat(600));
     expect(parseAuthorizeParams(p)).toMatchObject({ ok: false, error: "invalid_request" });
+  });
+});
+
+describe("cleanClientName", () => {
+  test("strips control, zero-width and bidi-override characters", () => {
+    expect(cleanClientName("My App")).toBe("My App");
+    expect(cleanClientName("Evil\u202eClaude\u2066")).toBe("EvilClaude");
+    expect(cleanClientName("a\u200bb\ufeffc")).toBe("abc");
+    expect(cleanClientName("\u0001\u200f")).toBeNull();
+    expect(cleanClientName("   ")).toBeNull();
+    expect(cleanClientName(42)).toBeNull();
+  });
+});
+
+describe("scope and resource validation", () => {
+  test("code lifetime is 5 minutes (inside the RFC 6749 10-minute ceiling)", () => {
+    expect(CODE_TTL_MS).toBe(300_000);
+  });
+
+  test("unknown scopes are refused, mcp (or no scope) is accepted", () => {
+    const bad = GOOD_PARAMS();
+    bad.set("scope", "openid");
+    expect(parseAuthorizeParams(bad)).toMatchObject({ ok: false, error: "invalid_scope" });
+
+    const extra = GOOD_PARAMS();
+    extra.set("scope", "mcp offline_access");
+    expect(parseAuthorizeParams(extra)).toMatchObject({ ok: false, error: "invalid_scope" });
+
+    const good = GOOD_PARAMS();
+    good.set("scope", "mcp");
+    expect(parseAuthorizeParams(good).ok).toBe(true);
+  });
+
+  test("a resource naming another endpoint is refused; the MCP endpoint (slash-normalized) passes", () => {
+    const expected = "https://dash.example/api/mcp";
+    const bad = GOOD_PARAMS();
+    bad.set("resource", "https://dash.example/other");
+    expect(parseAuthorizeParams(bad, expected)).toMatchObject({ ok: false, error: "invalid_target" });
+
+    const good = GOOD_PARAMS();
+    good.set("resource", "https://dash.example/api/mcp/");
+    expect(parseAuthorizeParams(good, expected).ok).toBe(true);
+
+    // Without an expected resource the parameter is ignored (older callers).
+    expect(parseAuthorizeParams(good).ok).toBe(true);
   });
 });
 

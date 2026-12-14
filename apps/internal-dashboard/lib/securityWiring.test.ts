@@ -197,10 +197,15 @@ describe("staff MCP OAuth", () => {
 
   test("token endpoint verifies before consuming, and minting replaces the same-host OAuth token", () => {
     const token = src("app/oauth/token/route.ts");
-    // Unauthenticated exchange attempts are limited per client IP, first thing.
+    // Unauthenticated exchange attempts are limited per client IP before any exchange work.
     expect(token).toContain("createKeyLimiter(30,");
     expect(token).toContain("clientIp(");
-    expect(token.indexOf("perIpTokenLimiter(ip)")).toBeLessThan(token.indexOf("findClient("));
+    const post = fnBody("app/oauth/token/route.ts", "export async function POST");
+    expect(post.indexOf("perIpTokenLimiter(ip)")).toBeLessThan(post.indexOf("exchange(req)"));
+    // The cap is pre-checked before the code is consumed, and unexpected
+    // failures map to server_error without the raw error.
+    expect(token.indexOf("activeCountExcludingLabel(")).toBeLessThan(token.indexOf("consumeCode(hashCode(code))"));
+    expect(token).toContain('oauthError("server_error"');
     const find = token.indexOf("findCode(hashCode(code))");
     const verify = token.indexOf("codeMatches(candidate");
     const consume = token.indexOf("consumeCode(hashCode(code))");
@@ -215,17 +220,42 @@ describe("staff MCP OAuth", () => {
   test("registration is limited per client IP (with a global ceiling) and audited", () => {
     const register = src("app/oauth/register/route.ts");
     expect(register).toContain("clientIp(");
-    expect(register).toContain("createKeyLimiter(10,");
+    // Generous per-IP budget: Claude.ai registers from shared egress IPs.
+    expect(register).toContain("createKeyLimiter(100,");
     expect(register).toContain("createKeyLimiter(300,");
     expect(register).toContain('"mcp.oauth_register"');
     expect(register).not.toContain("createTokenLimiter(30");
+    // client_name is optional (RFC 7591 default), body size is capped.
+    expect(register).toContain('"Pixl MCP client"');
+    expect(register).not.toContain("client_name is required");
+    expect(register).toContain("16_384");
+  });
+
+  test("consent POST redirects are 303, the CSRF cookie is deleted with its own path, and failures are audited", () => {
+    const post = fnBody("app/oauth/authorize/route.ts", "export async function POST");
+    // NextResponse.redirect defaults to 307, which replays the POST (CSRF
+    // token included) to the client's callback; 303 forces a GET.
+    expect(post.match(/status: 303/g)?.length).toBe(3);
+    expect(post).toContain('jar.delete({ name: CSRF_COOKIE, path: "/oauth/authorize" })');
+    expect(post).toContain('"mcp.oauth_csrf"');
+    expect(post).toContain("status: 303, headers: noStore");
+  });
+
+  test("revocation endpoint exists, is advertised, and OIDC discovery serves the same metadata", () => {
+    const revoke = src("app/oauth/revoke/route.ts");
+    expect(revoke).toContain("findTokenByHash(hashToken(presented))");
+    expect(revoke).toContain("revokeToken(row.id, row.slack_id, false)");
+    expect(revoke).toContain('"mcp.oauth_revoke"');
+    expect(src("lib/mcp/oauthRoutes.ts")).toContain("revocation_endpoint");
+    expect(src("app/.well-known/openid-configuration/route.ts")).toContain("authorizationServerResponse(req)");
+    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("authorizationServerResponse(req)");
   });
 
   test("MCP 401 challenge never depends on a throwing baseUrl()", () => {
     const mcp = src("app/api/mcp/route.ts");
     expect(mcp).toContain("mcpWwwAuthenticate(request)");
     expect(mcp).not.toContain("baseUrl()");
-    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("baseUrl(req)");
+    expect(src("app/.well-known/oauth-authorization-server/route.ts")).toContain("authorizationServerResponse(req)");
     // Both protected-resource metadata routes share one implementation.
     for (const f of [
       "app/.well-known/oauth-protected-resource/route.ts",

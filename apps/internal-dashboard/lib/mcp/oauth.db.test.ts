@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { codeMatches, hashCode, newCode, oauthTokenLabel, pkceS256 } from "./oauth";
 import { consumeCode, findClient, findCode, issueCode, registerClient } from "./oauthStore";
-import { createToken, createTokenReplacingLabel } from "./tokenStore";
+import { hashToken, tokenState } from "./tokens";
+import { activeCountExcludingLabel, createToken, createTokenReplacingLabel, findTokenByHash, revokeToken } from "./tokenStore";
 
 // Disposable-database tests for the OAuth code store and the token cap
 // (migrations 0249/0250 DDL reproduced below). Skipped unless
@@ -170,6 +171,11 @@ suite("staff MCP OAuth codes and tokens", () => {
     }
     expect(oauthErrorText).toMatch(/already have 5 active tokens/);
 
+    // The pre-check used before consuming a code sees the same picture:
+    // 5 counting tokens, or 4 once the same-label one is excluded.
+    expect(await activeCountExcludingLabel(slackId, oauthTokenLabel(REDIRECT), db)).toBe(5);
+    expect(await activeCountExcludingLabel(slackId, "manual-1", db)).toBe(4);
+
     // Replacing an existing label revokes that token and mints in its place.
     const replaced = await createTokenReplacingLabel(slackId, "manual-1", 30, db);
     expect(replaced.revoked).toBe(1);
@@ -177,5 +183,20 @@ suite("staff MCP OAuth codes and tokens", () => {
       select count(*)::int as n from mcp_tokens
        where slack_id = ${slackId} and revoked_at is null and expires_at > now()`;
     expect(Number(n)).toBe(5);
+  });
+
+  test("a token revoked by hash (the RFC 7009 path) stops being active", async () => {
+    const slackId = freshId("U");
+    const { token } = await createTokenReplacingLabel(slackId, oauthTokenLabel(REDIRECT), 30, db);
+
+    const row = await findTokenByHash(hashToken(token), db);
+    expect(row).not.toBeNull();
+    expect(tokenState(row!, Date.now())).toBe("active");
+
+    expect(await revokeToken(row!.id, row!.slack_id, false, db)).toBe(true);
+    const after = await findTokenByHash(hashToken(token), db);
+    expect(tokenState(after!, Date.now())).toBe("revoked");
+    // Revoking again does nothing.
+    expect(await revokeToken(row!.id, row!.slack_id, false, db)).toBe(false);
   });
 });

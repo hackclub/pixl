@@ -1,5 +1,5 @@
 import { audit } from "@/lib/audit";
-import { clientIp } from "@/lib/auditTarget";
+import { clientIp, errorCode } from "@/lib/auditTarget";
 import { accessFor } from "@/lib/guard";
 import { createKeyLimiter } from "@/lib/mcp/auth";
 import {
@@ -10,8 +10,9 @@ import {
   oauthTokenLabel,
   validateRedirectUri,
 } from "@/lib/mcp/oauth";
-import { noStore, oauthError } from "@/lib/mcp/oauthRoutes";
-import { createTokenReplacingLabel } from "@/lib/mcp/tokenStore";
+import { MAX_ACTIVE_TOKENS } from "@/lib/mcp/tokens";
+import { baseUrl, noStore, oauthError } from "@/lib/mcp/oauthRoutes";
+import { activeCountExcludingLabel, createTokenReplacingLabel } from "@/lib/mcp/tokenStore";
 import { consumeCode, findClient, findCode } from "@/lib/mcp/oauthStore";
 
 // Token endpoint: exchanges a single-use code (plus its PKCE verifier) for an
@@ -22,24 +23,20 @@ export const dynamic = "force-dynamic";
 // Unauthenticated exchange attempts are rate-limited per client IP (plus a
 // high global ceiling), like registration: a legitimate exchange is one
 // request per Connect, and this bounds both DB lookups from junk requests
-// and verifier guesses against a leaked code inside its 60s window. Like
-// the app's other limiters these buckets are per-process; the ingress
-// shield remains the flood bound across instances. The IP key relies on
-// the same single trusted ingress hop as audit logging (lib/auditTarget.ts).
+// and verifier guesses against a leaked code inside its lifetime. Like the
+// app's other limiters these buckets are per-process; the ingress shield
+// remains the flood bound across instances. The IP key relies on the same
+// single trusted ingress hop as audit logging (lib/auditTarget.ts); with no
+// IP at all only the global ceiling applies.
 const perIpTokenLimiter = createKeyLimiter(30, 60_000);
 const globalTokenLimiter = createKeyLimiter(600, 60_000);
 
-export async function POST(req: Request): Promise<Response> {
-  const ip = clientIp((n) => req.headers.get(n)) ?? "unknown";
-  if (!perIpTokenLimiter(ip) || !globalTokenLimiter("all")) {
-    return Response.json(
-      { error: "rate_limited", error_description: "Too many token requests. Try again later." },
-      { status: 429, headers: { ...noStore, "retry-after": "60" } },
-    );
-  }
+async function exchange(req: Request): Promise<Response> {
   let form: URLSearchParams;
   try {
-    form = new URLSearchParams(await req.text());
+    const text = await req.text();
+    if (text.length > 8192) return oauthError("invalid_request", "Request body too large.", 413);
+    form = new URLSearchParams(text);
   } catch {
     return oauthError("invalid_request", "Body must be form-encoded.");
   }
@@ -53,6 +50,13 @@ export async function POST(req: Request): Promise<Response> {
   if (!code || code.length > 200 || !clientId || !redirectUri) {
     return oauthError("invalid_request", "code, client_id, redirect_uri and code_verifier are required.");
   }
+  // RFC 8707: a resource indicator naming anything other than this MCP
+  // endpoint is refused (trailing slashes normalized).
+  const resource = form.get("resource");
+  const base = baseUrl(req);
+  if (resource !== null && base && resource.replace(/\/+$/, "") !== `${base}/api/mcp`) {
+    return oauthError("invalid_target", "resource must name the Pixl MCP endpoint.");
+  }
 
   const client = await findClient(clientId);
   if (!client || !isTrustedClientRedirect(redirectUri)) return oauthError("invalid_client", "Unknown client.", 401);
@@ -64,11 +68,31 @@ export async function POST(req: Request): Promise<Response> {
   const candidate = await findCode(hashCode(code));
   if (!candidate) return oauthError("invalid_grant", "This code is unknown, used or expired.");
   if (!codeMatches(candidate, clientId, redirectUri, verifier)) {
+    // A real code was presented but did not match: worth an audit trail.
+    // (Unknown codes above are not audited — anyone can send those.)
+    await audit(
+      { action: "mcp.oauth_token", result: "denied", slackId: candidate.slack_id, target: `client:${clientId}`, meta: { reason: "code_mismatch" } },
+      req,
+    );
     return oauthError("invalid_grant", "The code does not match this client, redirect or PKCE verifier.");
   }
 
   const access = await accessFor({ slackId: candidate.slack_id, name: candidate.slack_id, exp: 0 });
   if (!access) return oauthError("access_denied", "This account no longer has a Pixl staff role.", 403);
+
+  // Pre-check the token cap BEFORE consuming the code: if manually minted
+  // tokens fill it, the person can revoke one and retry this same exchange
+  // instead of redoing the whole consent flow. The mint transaction still
+  // enforces the cap atomically against races.
+  const label = oauthTokenLabel(redirectUri);
+  if ((await activeCountExcludingLabel(candidate.slack_id, label)) >= MAX_ACTIVE_TOKENS) {
+    await audit({ action: "mcp.oauth_token", result: "denied", slackId: candidate.slack_id, target: `client:${clientId}`, meta: { reason: "token_limit" } }, req);
+    return oauthError(
+      "access_denied",
+      `You already have ${MAX_ACTIVE_TOKENS} active tokens. Revoke one on the Pixl MCP page, then reconnect.`,
+      403,
+    );
+  }
 
   const row = await consumeCode(hashCode(code));
   if (!row || !codeMatches(row, clientId, redirectUri, verifier)) {
@@ -80,11 +104,16 @@ export async function POST(req: Request): Promise<Response> {
   // working; manually minted tokens still count against the cap.
   let minted;
   try {
-    minted = await createTokenReplacingLabel(row.slack_id, oauthTokenLabel(redirectUri), OAUTH_TOKEN_TTL_DAYS);
+    minted = await createTokenReplacingLabel(row.slack_id, label, OAUTH_TOKEN_TTL_DAYS);
   } catch (e) {
-    // The only expected failure is the 5-token cap (filled by manual tokens).
-    await audit({ action: "mcp.oauth_token", result: "denied", slackId: row.slack_id, target: `client:${clientId}`, meta: { reason: "token_limit" } }, req);
-    return oauthError("access_denied", e instanceof Error ? e.message : "Could not create a token.", 403);
+    // Only the cap race or a database failure should reach here; neither is
+    // described to the client with the raw error.
+    console.error("[oauth] token mint failed", errorCode(e));
+    await audit(
+      { action: "mcp.oauth_token", result: "error", slackId: row.slack_id, target: `client:${clientId}`, meta: { reason: "mint_failed", error: errorCode(e) } },
+      req,
+    );
+    return oauthError("server_error", "Could not create a token. Try connecting again.", 503);
   }
 
   await audit(
@@ -100,4 +129,23 @@ export async function POST(req: Request): Promise<Response> {
     },
     { headers: noStore },
   );
+}
+
+export async function POST(req: Request): Promise<Response> {
+  const ip = clientIp((n) => req.headers.get(n));
+  if ((ip && !perIpTokenLimiter(ip)) || !globalTokenLimiter("all")) {
+    return Response.json(
+      { error: "rate_limited", error_description: "Too many token requests. Try again later." },
+      { status: 429, headers: { ...noStore, "retry-after": "60" } },
+    );
+  }
+  try {
+    return await exchange(req);
+  } catch (e) {
+    // Database trouble anywhere above is a JSON server_error here, never an
+    // HTML 500: the client's exchanger expects OAuth error JSON. Mirrors the
+    // fail-closed 503 in app/api/mcp/route.ts.
+    console.error("[oauth] token endpoint failed", errorCode(e));
+    return oauthError("server_error", "Could not exchange the code. Try connecting again.", 503);
+  }
 }

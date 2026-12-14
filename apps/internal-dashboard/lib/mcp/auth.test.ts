@@ -133,6 +133,15 @@ describe("createKeyLimiter", () => {
     expect(allow("203.0.113.1")).toBe(true);
   });
 
+  test("rotating through thousands of keys does not reset a live budget", () => {
+    const allow = createKeyLimiter(1, 60_000, () => 0);
+    expect(allow("victim")).toBe(true);
+    expect(allow("victim")).toBe(false);
+    for (let i = 0; i < 6000; i += 1) allow(`k${i}`);
+    // Past the old 5000-key clear-all threshold: the exhausted key stays exhausted.
+    expect(allow("victim")).toBe(false);
+  });
+
   test("keys are independent even when first seen in the same window", () => {
     const allow = createKeyLimiter(1, 60_000, () => 0);
     expect(allow("unknown")).toBe(true);

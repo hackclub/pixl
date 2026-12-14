@@ -77,7 +77,15 @@ function fixedWindowLimiter<K>(limit: number, windowMs: number, now: () => numbe
     const window = Math.floor(now() / windowMs);
     const b = buckets.get(key);
     if (!b || b.window !== window) {
-      if (buckets.size > 5000) buckets.clear();
+      if (buckets.size > 5000) {
+        // Prune only stale-window buckets: clearing everything would reset
+        // live budgets (including any global-ceiling bucket) as soon as a
+        // caller rotates through 5000 keys in one window. The hard clear is
+        // a last-resort bound at 10x that, reachable only by flooding tens
+        // of thousands of distinct keys in a single window.
+        for (const [k, v] of buckets) if (v.window !== window) buckets.delete(k);
+        if (buckets.size > 50_000) buckets.clear();
+      }
       buckets.set(key, { window, count: 1 });
       return true;
     }

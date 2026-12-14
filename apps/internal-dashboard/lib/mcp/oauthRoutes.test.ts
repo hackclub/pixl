@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { baseUrl, configuredBaseUrl, mcpWwwAuthenticate, protectedResourceResponse } from "./oauthRoutes";
+import { authorizationServerResponse, baseUrl, configuredBaseUrl, mcpWwwAuthenticate, protectedResourceResponse } from "./oauthRoutes";
 
 const saved = process.env.BASE_URL;
 
@@ -47,6 +47,21 @@ describe("protectedResourceResponse", () => {
     delete process.env.BASE_URL;
     const res = protectedResourceResponse(req());
     await expect(res.json()).resolves.toMatchObject({ resource: "https://dash.example/api/mcp" });
+  });
+});
+
+describe("authorizationServerResponse", () => {
+  test("advertises endpoints including revocation, for both discovery paths", async () => {
+    process.env.BASE_URL = "https://dash.example";
+    const res = authorizationServerResponse(req());
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      issuer: "https://dash.example",
+      authorization_endpoint: "https://dash.example/oauth/authorize",
+      token_endpoint: "https://dash.example/oauth/token",
+      registration_endpoint: "https://dash.example/oauth/register",
+      revocation_endpoint: "https://dash.example/oauth/revoke",
+    });
   });
 });
 
