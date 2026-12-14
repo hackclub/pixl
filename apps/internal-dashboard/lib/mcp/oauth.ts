@@ -141,6 +141,14 @@ export type AuthorizeParse =
 
 const trimSlashes = (s: string) => s.replace(/\/+$/, "");
 
+// The only scope this server issues. Absent/empty is fine (nothing asked
+// for); anything naming another scope is refused rather than silently
+// granted `mcp` plus ignored extras.
+export function isAllowedScope(scope: string | null | undefined): boolean {
+  if (!scope || scope.trim() === "") return true;
+  return scope.trim().split(/\s+/).every((s) => s === "mcp");
+}
+
 // Validates the authorization request's own fields. `redirectable` says
 // whether the client and redirect URI are trustworthy enough to send an error
 // back to them; if not, the error must be shown to the person instead.
@@ -153,8 +161,7 @@ export function parseAuthorizeParams(sp: URLSearchParams, expectedResource?: str
   const redirectUri = validateRedirectUri(sp.get("redirect_uri"));
   if (!clientId || clientId.length > 80) return { ok: false, error: "invalid_client", redirectable: false };
   if (!redirectUri) return { ok: false, error: "invalid_redirect_uri", redirectable: false };
-  const scope = sp.get("scope");
-  if (scope !== null && scope.trim() !== "" && scope.trim().split(/\s+/).some((s) => s !== "mcp")) {
+  if (!isAllowedScope(sp.get("scope"))) {
     return { ok: false, error: "invalid_scope", redirectable: true };
   }
   const resource = sp.get("resource");

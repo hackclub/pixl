@@ -80,6 +80,7 @@ export async function POST(req: Request): Promise<Response> {
   return Response.json(
     {
       client_id: clientId,
+      client_id_issued_at: Math.floor(Date.now() / 1000),
       client_name: name,
       redirect_uris: uniqueUris,
       token_endpoint_auth_method: "none",

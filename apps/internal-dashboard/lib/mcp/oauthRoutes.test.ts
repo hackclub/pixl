@@ -69,14 +69,14 @@ describe("mcpWwwAuthenticate", () => {
   test("points at the protected-resource metadata of the configured base", () => {
     process.env.BASE_URL = "https://dash.example";
     expect(mcpWwwAuthenticate(req())).toBe(
-      'Bearer realm="pixl-mcp", resource_metadata="https://dash.example/.well-known/oauth-protected-resource"',
+      'Bearer realm="pixl-mcp", resource_metadata="https://dash.example/.well-known/oauth-protected-resource", scope="mcp"',
     );
   });
 
   test("with BASE_URL unset it still answers, using the request origin (no 500)", () => {
     delete process.env.BASE_URL;
     expect(mcpWwwAuthenticate(req())).toBe(
-      'Bearer realm="pixl-mcp", resource_metadata="https://dash.example/.well-known/oauth-protected-resource"',
+      'Bearer realm="pixl-mcp", resource_metadata="https://dash.example/.well-known/oauth-protected-resource", scope="mcp"',
     );
   });
 });

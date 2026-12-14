@@ -17,8 +17,11 @@ export interface ConfirmBinding {
 }
 
 function mac(secret: string, b: ConfirmBinding, exp: number): string {
+  // Domain separation: the signing secret is the shared session secret, so
+  // the MAC input carries a protocol prefix that can never collide with a
+  // session-cookie payload signed with the same key.
   return createHmac("sha256", secret)
-    .update(JSON.stringify([b.slackId, b.userId, b.mode, b.amount, b.reason, exp]))
+    .update(`mcp-confirm:v1:${JSON.stringify([b.slackId, b.userId, b.mode, b.amount, b.reason, exp])}`)
     .digest("base64url");
 }
 

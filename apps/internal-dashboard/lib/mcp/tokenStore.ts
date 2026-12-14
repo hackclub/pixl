@@ -112,6 +112,24 @@ export async function activeCountExcludingLabel(
   return Number(n);
 }
 
+// Revokes every still-active token of this person under one label. Used
+// when a consumed authorization code is presented again (RFC 6749 §10.5 /
+// OAuth Security BCP reuse detection): the tokens minted from that code's
+// flow are cut off, since a replay suggests the code leaked.
+export async function revokeActiveTokensByLabel(
+  slackId: string,
+  labelRaw: unknown,
+  db: Db = sql,
+): Promise<number> {
+  const label = cleanLabel(labelRaw);
+  const rows = await db`
+    update mcp_tokens set revoked_at = now(), revoked_by = ${slackId}
+     where slack_id = ${slackId} and label = ${label}
+       and revoked_at is null and expires_at > now()
+    returning id`;
+  return rows.length;
+}
+
 export async function listTokensFor(slackId: string): Promise<McpTokenRow[]> {
   const rows = await sql`
     select id, slack_id, label, prefix, created_at, expires_at, last_used_at, revoked_at from mcp_tokens

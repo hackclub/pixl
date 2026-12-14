@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { codeMatches, hashCode, newCode, oauthTokenLabel, pkceS256 } from "./oauth";
-import { consumeCode, findClient, findCode, issueCode, registerClient } from "./oauthStore";
+import { consumeCode, findClient, findCode, findUsedCode, issueCode, registerClient } from "./oauthStore";
 import { hashToken, tokenState } from "./tokens";
-import { activeCountExcludingLabel, createToken, createTokenReplacingLabel, findTokenByHash, revokeToken } from "./tokenStore";
+import { activeCountExcludingLabel, createToken, createTokenReplacingLabel, findTokenByHash, revokeActiveTokensByLabel, revokeToken } from "./tokenStore";
 
 // Disposable-database tests for the OAuth code store and the token cap
 // (migrations 0249/0250 DDL reproduced below). Skipped unless
@@ -183,6 +183,44 @@ suite("staff MCP OAuth codes and tokens", () => {
       select count(*)::int as n from mcp_tokens
        where slack_id = ${slackId} and revoked_at is null and expires_at > now()`;
     expect(Number(n)).toBe(5);
+  });
+
+  test("a consumed code is findable for reuse detection, and its same-label tokens can be cut off", async () => {
+    const clientId = freshId("pxc_");
+    const slackId = freshId("U");
+    await registerClient(clientId, "Test App", [REDIRECT], db);
+    const codeHash = hashCode(newCode());
+    await issueCode(
+      codeHash,
+      { client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkceS256(VERIFIER), slack_id: slackId },
+      60_000,
+      db,
+    );
+    expect(await findUsedCode(codeHash, db)).toBeNull();
+    await consumeCode(codeHash, db);
+    const used = await findUsedCode(codeHash, db);
+    expect(used?.slack_id).toBe(slackId);
+
+    await createTokenReplacingLabel(slackId, oauthTokenLabel(REDIRECT), 30, db);
+    await createToken(slackId, "manual-keep", 30, db);
+    expect(await revokeActiveTokensByLabel(slackId, oauthTokenLabel(REDIRECT), db)).toBe(1);
+    expect(await activeCountExcludingLabel(slackId, "never-used-label", db)).toBe(1);
+  });
+
+  test("registering sweeps code-less clients older than 90 days but keeps ones with codes", async () => {
+    const staleId = freshId("pxc_");
+    const staleWithCode = freshId("pxc_");
+    for (const id of [staleId, staleWithCode]) {
+      await db`insert into mcp_oauth_clients (client_id, client_name, redirect_uris, created_at)
+               values (${id}, ${"Stale"}, ${JSON.stringify([REDIRECT])}::jsonb, now() - interval '100 days')`;
+    }
+    await db`insert into mcp_oauth_codes (code_hash, client_id, redirect_uri, code_challenge, slack_id, expires_at)
+             values (${hashCode(newCode())}, ${staleWithCode}, ${REDIRECT}, ${pkceS256(VERIFIER)}, ${freshId("U")}, now() + interval '1 minute')`;
+
+    await registerClient(freshId("pxc_"), "Fresh", [REDIRECT], db);
+
+    expect(await findClient(staleId, db)).toBeNull();
+    expect(await findClient(staleWithCode, db)).not.toBeNull();
   });
 
   test("a token revoked by hash (the RFC 7009 path) stops being active", async () => {

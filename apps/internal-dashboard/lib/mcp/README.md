@@ -24,8 +24,12 @@ rules and leave no per-tool audit.
   It is shown once.
 - **Power**: none of its own. Every request re-resolves the owner's role from
   `ADMIN_SLACK_IDS` and the `admins` / `helpers` / `fulfillers` tables
-  (`accessFor`). Remove someone from the team and their tokens stop working on
-  their next call. A token can never do more than its owner can in the dashboard.
+  (`accessFor`, with a 30-second in-process cache in production, so a
+  table-based demotion takes effect within ≤30s; env-based owners are exempt).
+  Remove someone from the team and their tokens stop working accordingly. A
+  token can never do more than its owner can in the dashboard — including
+  project reads, which are reviewer-or-fraud work (fraud-only tokens see
+  fraud-stage projects only).
 - **Tools**: registered per role (`tools/list` shows exactly what the caller may
   use) and checked again on every call. See the role column below.
 - **Limits**: 5 active tokens per person, 90 days maximum (30 default),
@@ -61,6 +65,9 @@ minted by hand on `/mcp`.
 | `tickets_open` | helper | Support tickets (no Slack ids, no thread replies) |
 | `review_queue_summary` | reviewer | Queue counts within your hardware/software scope |
 | `review_queue_list` | reviewer | First-pass projects you may open (same lock rules as the queue page) |
+| `fraud_queue` | fraud reviewer | Fraud-review queue (claimed projects flagged, as on the dashboard) |
+| `spotcheck_queue` | final reviewer | Second-review/spot-check projects ready for a final look |
+| `proposed_bans_queue` | final reviewer | Projects parked with a proposed first-pass ban |
 | `review_project_evidence` | reviewer | Public fields, hours, AI pre-check status, journal entries |
 | `review_my_activity` | reviewer | Your own verdict counts, 7 and 30 days |
 | `orders_queue` | fulfiller | Orders for fulfilment with destination country and shop region; no buyer identity or street address |
@@ -101,8 +108,26 @@ minted by hand on `/mcp`.
 | `shop_catalog` | fulfiller | Shop items with region, price, category, discount |
 | `stuck_orders` | fulfiller | Claimed orders stale beyond N days |
 | `notification_stats` | owner | Unread counts and 24h delivery volume |
+| `community_goal_progress` | any staff | Active community goals: ships in-window vs target |
+| `bounty_claims` | reviewer | Bounty payouts awarded by final reviewers |
+| `shop_personal_items` | owner | Reserved (per-player) shop items |
+| `player_timeline` | owner | Everything that happened to one player, in order |
+| `reviewer_leaderboard` | owner | Review counts and approved hours per reviewer, ranked |
+| `shop_discounts` | fulfiller | Shop items currently on discount |
+| `order_unfulfillments` | fulfiller | Undone fulfillment attempts for one order |
+| `player_orders_summary` | owner | Order counts by status for one player, plus recent orders |
+| `moderation_search` | owner | `mod_actions` rows by action prefix, actor or window |
+| `ticket_search` | helper | Tickets whose title/description contains a substring |
+| `ticket_stats` | helper | Open/closed ticket counts, oldest open age, throughput |
+| `referral_leaderboard` | owner | Top referrers by rewarded referrals and pixels earned |
+| `player_retention` | owner | New players per week and how many shipped |
 
 Owners satisfy every role gate, so they get all of the above.
+
+Two resources mirror the first two tools for clients that browse resources
+instead of calling tools, with the same payloads and audit logging:
+`pixl://whoami` (matches `pixl_whoami`) and `pixl://stats` (matches
+`pixl_stats`).
 
 ## Rules for adding a tool
 

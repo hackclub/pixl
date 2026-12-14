@@ -85,11 +85,14 @@ export interface SearchProjectsInput {
   kind?: "software" | "hardware" | null;
   /** Include fraud_review / second_review projects. Default true; staff without the fraud role pass false. */
   laterStages?: boolean;
+  /** Restrict to ONLY the later stages (fraud-only reviewers see nothing else). Default false. */
+  onlyLaterStages?: boolean;
 }
 
 export interface ProjectScope {
   kind?: "software" | "hardware" | null;
   laterStages?: boolean;
+  onlyLaterStages?: boolean;
 }
 
 // Strip C0/C1 control characters (including ANSI escapes) so player-authored
@@ -101,12 +104,19 @@ export function safeText(raw: unknown, max: number): string {
     // OSC and CSI control sequences, including ANSI colours.
     .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
     .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
-    // Bidi overrides/isolates can visually reorder player-authored text.
-    .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
+    // Bidi overrides/isolates and directional marks can visually reorder
+    // player-authored text; zero-width characters and the BOM can hide or
+    // spoof boundaries in displayed names.
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "")
     // Remaining C0/C1 control characters.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
     .trim()
     .slice(0, max);
+}
+
+/** Escapes a caller-supplied substring for use inside a LIKE/ILIKE pattern (Postgres' default escape character is the backslash). */
+export function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
 export function finiteNumber(raw: unknown, fallback = 0): number {
@@ -246,6 +256,7 @@ export async function searchProjects(
         and ($3::timestamptz is null or p.shipped_at >= $3)
         and ($5::text is null or p.kind = $5)
         and ($6::boolean or p.status not in ('fraud_review', 'second_review'))
+        and ($7::boolean = false or p.status in ('fraud_review', 'second_review'))
       order by coalesce(p.shipped_at, p.created_at) desc
       limit $4`,
     [
@@ -258,6 +269,7 @@ export async function searchProjects(
       Math.min(25, Math.max(1, Math.trunc(input.limit || 10))),
       input.kind ?? null,
       input.laterStages ?? true,
+      input.onlyLaterStages ?? false,
     ],
   );
   return rows.map((row) => toSafeProject(row));
@@ -281,8 +293,9 @@ export async function getProject(
         and p.banned_at is null
         and ($2::text is null or p.kind = $2)
         and ($3::boolean or p.status not in ('fraud_review', 'second_review'))
+        and ($4::boolean = false or p.status in ('fraud_review', 'second_review'))
       limit 1`,
-    [id, scope.kind ?? null, scope.laterStages ?? true],
+    [id, scope.kind ?? null, scope.laterStages ?? true, scope.onlyLaterStages ?? false],
   );
   const row = rows[0];
   return row ? toSafeProject(row, { includeDescription: true }) : null;

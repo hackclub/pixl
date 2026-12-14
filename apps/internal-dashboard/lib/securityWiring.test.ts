@@ -167,6 +167,44 @@ describe("staff MCP OAuth", () => {
     expect(oauthCsp).not.toContain("https://claude.ai");
   });
 
+  test("consumed-code reuse revokes same-label tokens, registration sweeps stale clients, and MCP resources are registered", () => {
+    const token = src("app/oauth/token/route.ts");
+    expect(token).toContain("findUsedCode(hashCode(code))");
+    expect(token).toContain("revokeActiveTokensByLabel(used.slack_id");
+    expect(token).toContain('"mcp.oauth_code_reuse"');
+    expect(token).toContain('isAllowedScope(form.get("scope"))');
+
+    expect(src("lib/mcp/oauthStore.ts")).toContain("interval '90 days'");
+
+    const tools = src("lib/mcp/tools.ts");
+    expect(tools).toContain('"pixl://whoami"');
+    expect(tools).toContain('"pixl://stats"');
+    expect(tools).toContain("escapeLikePattern(args.q)");
+  });
+
+  test("MCP endpoint is per-IP limited before auth, project reads are reviewer-or-fraud, and additive writes are not destructive", () => {
+    const route = src("app/api/mcp/route.ts");
+    expect(route).toContain("createKeyLimiter(600,");
+    expect(route).toContain("perIpPreAuth(ip)");
+
+    const tools = src("lib/mcp/tools.ts");
+    expect(tools).toContain("requireReviewerOrFraud(access)");
+    expect(tools).toContain('name: "fraud_queue"');
+    expect(tools).toContain('name: "spotcheck_queue"');
+    expect(tools).toContain('name: "proposed_bans_queue"');
+    expect(tools).toContain("destructive: false");
+    expect(tools).toContain("tool.destructive ?? true");
+    // Tool refusals audit as denied, not ok.
+    expect(tools).toContain('deps.onCall({ tool: tool.name, result: "denied", target })');
+  });
+
+  test("authorize redirects carry iss and registration issues client_id_issued_at", () => {
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).toContain("iss: issBase");
+    expect(src("app/oauth/register/route.ts")).toContain("client_id_issued_at");
+    expect(src("lib/mcp/oauthRoutes.ts")).toContain('scopes_supported: ["mcp"]');
+  });
+
   test("consent GET is rate-limited per IP and the consent page states who is signing in and for how long", () => {
     const authorize = src("app/oauth/authorize/route.ts");
     expect(authorize).toContain("createKeyLimiter(60,");
