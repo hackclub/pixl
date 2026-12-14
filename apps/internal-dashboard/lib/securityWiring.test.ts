@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { REDIRECT_FORM_ACTION_SOURCES } from "./mcp/oauth";
 
 // Source-level pins for fixes whose logic lives in tested pure helpers but
 // whose protection depends on the page/action actually calling them. Each one
@@ -154,7 +155,11 @@ describe("staff MCP OAuth", () => {
     expect(authorize).not.toContain("REDIRECT_FORM_ACTION_SOURCES");
 
     const config = src("next.config.ts");
-    expect(config).toContain('import { REDIRECT_FORM_ACTION_SOURCES } from "./lib/mcp/oauth"');
+    // The Docker runtime stage copies only next.config.ts, so it must never
+    // import app code (that crashed every production pod on boot). The
+    // form-action list is inlined and pinned here against the canonical
+    // REDIRECT_FORM_ACTION_SOURCES so the duplicate cannot drift.
+    expect(config).not.toMatch(/from "\.\/lib\//);
     const pathEntry = config.indexOf('source: "/:path*"');
     const oauthEntry = config.indexOf('source: "/oauth/authorize"');
     expect(pathEntry).toBeGreaterThanOrEqual(0);
@@ -162,9 +167,7 @@ describe("staff MCP OAuth", () => {
     expect(oauthEntry).toBeGreaterThan(pathEntry);
     const oauthCsp = config.slice(oauthEntry);
     expect(oauthCsp).toContain("default-src 'none'");
-    expect(oauthCsp).toContain("form-action ${REDIRECT_FORM_ACTION_SOURCES}");
-    // The host list itself is single-sourced from lib/mcp/oauth.ts, not hardcoded here.
-    expect(oauthCsp).not.toContain("https://claude.ai");
+    expect(oauthCsp).toContain(`form-action ${REDIRECT_FORM_ACTION_SOURCES};`);
   });
 
   test("consumed-code reuse revokes same-label tokens, registration sweeps stale clients, and MCP resources are registered", () => {

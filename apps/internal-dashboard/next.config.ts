@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { NextConfig } from "next";
-import { REDIRECT_FORM_ACTION_SOURCES } from "./lib/mcp/oauth";
+// NOTE: this file must stay self-contained. The Docker runtime stage copies
+// only next.config.ts (plus package.json/.next), so importing app code here
+// (e.g. REDIRECT_FORM_ACTION_SOURCES from ./lib/mcp/oauth) crashes every pod
+// at boot in production while working fine locally. The form-action list
+// below is therefore inlined; lib/securityWiring.test.ts pins it byte-for-byte
+// against REDIRECT_FORM_ACTION_SOURCES in lib/mcp/oauth.ts so it cannot drift.
 
 // Written by the Dockerfile once per build. With a deploymentId set, a tab
 // left open across a deploy does a full reload on its next navigation instead
@@ -62,13 +67,13 @@ const nextConfig: NextConfig = {
         // so it carries the consent page's strict policy plus the one
         // exemption: Chrome applies the originating page's form-action to
         // the redirect following the Allow POST, so form-action must name
-        // the trusted redirect hosts (REDIRECT_FORM_ACTION_SOURCES, imported
-        // from lib/mcp/oauth.ts so the list cannot drift from
-        // TRUSTED_CLIENT_HOSTS). Everything else on this path keeps the
-        // strict page policy below.
+        // the trusted redirect hosts. The list is inlined (see the
+        // self-contained note at the top of this file) and pinned against
+        // REDIRECT_FORM_ACTION_SOURCES in lib/securityWiring.test.ts.
+        // Everything else on this path keeps the strict page policy below.
         source: "/oauth/authorize",
         headers: [
-          { key: "Content-Security-Policy", value: `default-src 'none'; style-src 'unsafe-inline'; form-action ${REDIRECT_FORM_ACTION_SOURCES}; frame-ancestors 'none'; base-uri 'none'` },
+          { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai:* https://claude.com:* http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-ancestors 'none'; base-uri 'none'" },
         ],
       },
     ];
