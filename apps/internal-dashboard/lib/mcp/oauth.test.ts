@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   escapeHtml,
   hashCode,
+  isTrustedClientRedirect,
   isValidChallenge,
   newClientId,
   newCode,
@@ -133,5 +134,19 @@ describe("redirectWith and escapeHtml", () => {
 
   test("escapes markup in client names", () => {
     expect(escapeHtml(`<img src=x onerror="a">`)).toBe("&lt;img src=x onerror=&quot;a&quot;&gt;");
+  });
+});
+
+describe("isTrustedClientRedirect", () => {
+  test("Claude hosts and loopback are trusted", () => {
+    expect(isTrustedClientRedirect("https://claude.ai/api/mcp/auth_callback")).toBe(true);
+    expect(isTrustedClientRedirect("https://claude.com/cb")).toBe(true);
+    expect(isTrustedClientRedirect("http://localhost:33418/cb")).toBe(true);
+  });
+
+  test("lookalike and arbitrary hosts are refused", () => {
+    expect(isTrustedClientRedirect("https://claude.ai.evil.example/cb")).toBe(false);
+    expect(isTrustedClientRedirect("https://evil.example/cb")).toBe(false);
+    expect(isTrustedClientRedirect("https://notclaude.ai/cb")).toBe(false);
   });
 });

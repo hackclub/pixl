@@ -43,7 +43,7 @@ export async function POST(req: Request): Promise<Response> {
 
   let minted;
   try {
-    minted = await createToken(row.slack_id, `Claude (${client.client_name})`, OAUTH_TOKEN_TTL_DAYS);
+    minted = await createToken(row.slack_id, `OAuth: ${new URL(redirectUri).host}`, OAUTH_TOKEN_TTL_DAYS);
   } catch (e) {
     // The only expected failure is the 5-token cap.
     await audit({ action: "mcp.oauth_token", result: "denied", slackId: row.slack_id, target: `client:${clientId}`, meta: { reason: "token_limit" } }, req);

@@ -10,6 +10,7 @@ import {
   newCode,
   parseAuthorizeParams,
   redirectWith,
+  validateRedirectUri,
   safeEqual,
 } from "@/lib/mcp/oauth";
 import { baseUrl, noStore } from "@/lib/mcp/oauthRoutes";
@@ -49,19 +50,28 @@ function roleNames(a: { isOwner: boolean; isReviewer: boolean; isHelper: boolean
   return roles.length ? roles.join(", ") : "staff";
 }
 
+// The registered client, but only when the redirect URI is one it registered.
+// Returns null for anything else, so no response ever goes to an unknown URI.
+async function clientFor(sp: URLSearchParams) {
+  const clientId = sp.get("client_id") ?? "";
+  const redirectUri = validateRedirectUri(sp.get("redirect_uri"));
+  if (!clientId || !redirectUri) return null;
+  const client = await findClient(clientId);
+  return client && client.redirect_uris.includes(redirectUri) ? client : null;
+}
+
 export async function GET(req: NextRequest): Promise<Response> {
+  // Client and redirect must be registered before anything is sent to them,
+  // errors included, or this page becomes an open redirect.
   const parsed = parseAuthorizeParams(req.nextUrl.searchParams);
+  const client = parsed.ok || parsed.redirectable ? await clientFor(req.nextUrl.searchParams) : null;
+  if (!client) return errorPage("This app is not registered with Pixl. Reconnect from your app.");
   if (!parsed.ok) {
-    if (!parsed.redirectable) return errorPage("This connection request is not valid. Reconnect from your app.");
     return NextResponse.redirect(
       redirectWith(req.nextUrl.searchParams.get("redirect_uri")!, { error: parsed.error }, req.nextUrl.searchParams.get("state")),
     );
   }
   const { request } = parsed;
-  const client = await findClient(request.clientId);
-  if (!client || !client.redirect_uris.includes(request.redirectUri)) {
-    return errorPage("This app is not registered with Pixl. Reconnect from your app.");
-  }
 
   const session = await getSession();
   if (!session) {
@@ -131,15 +141,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (v !== null) params.set(f, v);
   }
   const parsed = parseAuthorizeParams(params);
+  const client = parsed.ok || parsed.redirectable ? await clientFor(params) : null;
+  if (!client) return errorPage("This app is not registered with Pixl. Reconnect from your app.");
   if (!parsed.ok) {
-    if (!parsed.redirectable) return errorPage("This connection request is not valid. Reconnect from your app.");
     return NextResponse.redirect(redirectWith(params.get("redirect_uri")!, { error: parsed.error }, params.get("state")));
   }
   const { request } = parsed;
-  const client = await findClient(request.clientId);
-  if (!client || !client.redirect_uris.includes(request.redirectUri)) {
-    return errorPage("This app is not registered with Pixl. Reconnect from your app.");
-  }
 
   const session = await getSession();
   if (!session) return errorPage("Your sign-in expired. Reconnect from your app.", 401);

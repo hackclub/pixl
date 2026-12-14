@@ -42,6 +42,18 @@ export function validateRedirectUri(raw: unknown): string | null {
   return null;
 }
 
+// Only Claude's own hosts (plus loopback for local apps) may register. Open
+// registration to any https host would let a lookalike app collect a staff
+// member's approval and receive their token.
+export const TRUSTED_CLIENT_HOSTS = ["claude.ai", "claude.com"];
+
+export function isTrustedClientRedirect(uri: string): boolean {
+  const u = new URL(uri);
+  const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol === "http:" && loopback) return true;
+  return u.protocol === "https:" && TRUSTED_CLIENT_HOSTS.includes(u.hostname);
+}
+
 export function cleanClientName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const name = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, MAX_CLIENT_NAME);

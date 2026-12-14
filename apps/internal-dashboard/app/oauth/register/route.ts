@@ -1,5 +1,5 @@
 import { createTokenLimiter } from "@/lib/mcp/auth";
-import { cleanClientName, MAX_REDIRECT_URIS, newClientId, validateRedirectUri } from "@/lib/mcp/oauth";
+import { cleanClientName, isTrustedClientRedirect, MAX_REDIRECT_URIS, newClientId, validateRedirectUri } from "@/lib/mcp/oauth";
 import { oauthError, noStore } from "@/lib/mcp/oauthRoutes";
 import { registerClient } from "@/lib/mcp/oauthStore";
 
@@ -37,6 +37,9 @@ export async function POST(req: Request): Promise<Response> {
   for (const raw of b.redirect_uris) {
     const ok = validateRedirectUri(raw);
     if (!ok) return oauthError("invalid_redirect_uri", "Redirect URIs must be https, or http on localhost.");
+    if (!isTrustedClientRedirect(ok)) {
+      return oauthError("invalid_redirect_uri", "Only Claude and local apps can register with Pixl.");
+    }
     uris.push(ok);
   }
 
