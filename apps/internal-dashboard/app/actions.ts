@@ -432,8 +432,14 @@ const BAN_PAYOUT_PIXELS = 4;
 // Returns both the multiplied amount and whether a multiplier actually
 // applied, so dmPayout can call out the blitz bonus without needing its own
 // copy of the base rate.
+//
+// projects.review_bonus_px is an extra, per-project amount an owner can set so
+// the reviewer who gives the final approval gets paid more for that project.
+// It is added after the Blitz multiplier (a flat top-up, not multiplied) and
+// only for the final "approved" verdict, never a first pass.
 async function payoutBasePixels(
   verdict: string,
+  projectId: number,
 ): Promise<{ full: number; blitzApplied: boolean }> {
   const key = payoutVerdictKey(verdict);
   if (!key) return { full: 0, blitzApplied: false };
@@ -442,7 +448,17 @@ async function payoutBasePixels(
   const base = key === "approved" ? settings.approvedPixels : settings.needsChangesPixels;
   const [blitz] = await activeDashEvents(["review_blitz"]);
   const mult = blitz ? Math.min(Math.max(Number(blitz.config.mult) || 1, 1), 3) : 1;
-  return { full: Math.round(base * mult), blitzApplied: mult > 1 };
+  let bonus = 0;
+  if (verdict === "approved") {
+    const { data, error } = await db
+      .from("projects")
+      .select("review_bonus_px")
+      .eq("id", projectId)
+      .maybeSingle();
+    if (error) console.error("review bonus read failed", error.message);
+    bonus = Math.max(0, Math.round(Number(data?.review_bonus_px) || 0));
+  }
+  return { full: Math.round(base * mult) + bonus, blitzApplied: mult > 1 };
 }
 
 // Whether this reviewer wants Pixo's DM after a review (Settings > After a
@@ -513,7 +529,7 @@ async function recordSettledPayout(
       .eq("verdict", "banned");
     if ((count ?? 0) > 0) return 0;
   }
-  const { full, blitzApplied } = await payoutBasePixels(verdict);
+  const { full, blitzApplied } = await payoutBasePixels(verdict, projectId);
   if (full <= 0) return 0;
   const credited = await creditReviewerPixels(access.session.slackId, full);
   const { error } = await db.from("review_payouts").insert({
