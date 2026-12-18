@@ -14,7 +14,7 @@ RUN bun install --frozen-lockfile
 # next build runs under Node, not Bun - Bun 1.3.13 crashes with SIGILL partway
 # through this app's build. Dependencies are still installed with Bun above;
 # only the build step itself moves to Node.
-FROM node:26-slim AS build
+FROM node:26.15.1-slim AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -24,7 +24,7 @@ COPY . .
 # A file rather than an env var so `next start` reads the same value.
 RUN echo "b$(date +%s)" > .deployment-id && node node_modules/next/dist/bin/next build
 
-FROM node:26-slim AS runtime
+FROM node:26.15.1-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
