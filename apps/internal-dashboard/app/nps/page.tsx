@@ -38,7 +38,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
   const header = (
     <PageHeader
       title="NPS"
-      description="Answers to the player survey. They are shown without who gave them."
+      description="Answers to the player survey, with who gave each written answer."
     />
   );
 
@@ -129,6 +129,8 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
                 <li key={`${r.createdAt}-${i}`} className="flex flex-col gap-1 border-b border-[var(--border-strong)] pb-4 last:border-b-0 last:pb-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={b === "promoter" ? "success" : b === "passive" ? "yellow" : "danger"}>{r.score} / 10</Badge>
+                    <span className="font-bold">{r.name ?? "Unknown player"}</span>
+                    {r.slackId && <Muted className="hc-mono text-xs">{r.slackId}</Muted>}
                     <Muted className="text-xs">{formatDate(r.createdAt)}</Muted>
                   </div>
                   {r.reason && <p className="m-0 break-words whitespace-pre-wrap">{r.reason}</p>}

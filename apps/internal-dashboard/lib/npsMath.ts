@@ -18,6 +18,9 @@ export interface NpsRow {
   hasApproved: boolean;
   hasOrder: boolean;
   isStaff: boolean;
+  /** Who answered. Only the owner-only NPS page shows these. */
+  name?: string;
+  slackId?: string;
 }
 
 export type NpsBucket = "promoter" | "passive" | "detractor";

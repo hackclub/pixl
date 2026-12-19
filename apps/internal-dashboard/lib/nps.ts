@@ -2,11 +2,12 @@ import { sql } from "./pgCompat";
 import type { NpsRow } from "./npsMath";
 
 // Every NPS answer, newest first, with a few yes/no facts about the player used
-// to split the results. No name, Slack ID or user ID leaves this function: the
-// answers are shown without who gave them.
+// to split the results, plus the display name and Slack ID of who answered. The
+// only caller is the owner-only /nps page; never expose these to other roles.
 export async function listNpsRows(): Promise<NpsRow[]> {
   const rows = await sql`
     SELECT r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
+      u.display_name, u.slack_id,
       EXISTS (SELECT 1 FROM projects p WHERE p.user_id = r.user_id AND p.status = 'approved') AS has_approved,
       EXISTS (SELECT 1 FROM shop_orders o WHERE o.user_id = r.user_id AND o.status <> 'cancelled') AS has_order,
       (EXISTS (SELECT 1 FROM admins a WHERE a.slack_id = u.slack_id)
@@ -32,6 +33,8 @@ export async function listNpsRows(): Promise<NpsRow[]> {
       hasApproved: r.has_approved === true,
       hasOrder: r.has_order === true,
       isStaff: r.is_staff === true,
+      name: r.display_name ? String(r.display_name) : undefined,
+      slackId: r.slack_id ? String(r.slack_id) : undefined,
     };
   });
 }
