@@ -53,7 +53,7 @@ export function NpsForm() {
     <div className="flex flex-col gap-6">
       <fieldset className="m-0 border-0 p-0">
         <legend className="mb-[8px] font-pixel text-[12px] uppercase tracking-[1.5px] text-dim">
-          How likely are you to recommend Pixl to a friend who likes making things?
+          How likely would you be to recommend Pixl to a friend who likes making things if the program was still running?
         </legend>
         <div className="flex flex-wrap gap-[6px]">
           {Array.from({ length: 11 }, (_, n) => (
