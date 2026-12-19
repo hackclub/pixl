@@ -197,6 +197,10 @@ export default async function QueuePage() {
           ))}
         </div>
 
+        <p className="mt-3 text-[13px] font-semibold text-dim">
+          The projects left in the queue are edge cases, regular reviews ended already.
+        </p>
+
         <div className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t-2 border-stroke pt-3.5">
           <span className="text-[24px] font-bold leading-none tabular-nums text-ink">{reviewed24}</span>
           <span className="text-[14px] font-semibold text-dim">verdicts in the last 24h</span>
