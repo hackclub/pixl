@@ -1,9 +1,8 @@
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { wrap } from "@/components/ui/primitives";
 import { serverApi, serverGet } from "@/lib/server-api";
 import { getSession } from "@/lib/session";
-import { expiredUrl, sessionRejected } from "@/lib/session-expiry";
+import { sessionRejected } from "@/lib/session-expiry";
 import { GAME_URL } from "@/lib/urls";
 import { config, formatDate, submissionDeadline } from "@/app/_generated/config";
 import { DeadlineBanner } from "./deadline-banner";
@@ -34,10 +33,11 @@ export default async function ShellLayout({ children }: { children: React.ReactN
     serverApi<EventsActive>("/api/events/active"),
   ]);
   // The JWT still verifies locally but apps/server has revoked it (or banned
-  // the player): treat it as signed out. A layout can't clear cookies, so
-  // /api/auth/expired does, re-checks with the server, then comes back here
-  // to render the Gate.
-  if (!walletRes.ok && sessionRejected(walletRes.status, walletRes.error)) redirect(expiredUrl(await here()));
+  // the player): treat it as signed out. Render the Gate right here instead of
+  // bouncing through /api/auth/expired, which the emergency nginx block in front
+  // of the site answers with a hard 429. Logging in again overwrites the stale
+  // cookie, so there is nothing to clear first.
+  if (!walletRes.ok && sessionRejected(walletRes.status, walletRes.error)) return <Gate next={await here()} />;
   const wallet = walletRes.ok ? walletRes.data : null;
 
   return (
