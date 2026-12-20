@@ -290,7 +290,7 @@ export function OrderDetail({
 
       {o.flagged_at && (
         <Callout tone="danger" icon="important">
-          <strong>Over budget:</strong> {o.flag_note}{" "}
+          <strong>Flagged for review</strong> {o.flag_note}{" "}
           <Muted>(flagged by {o.flagged_by || "a fulfiller"} on {formatDate(o.flagged_at)})</Muted>
         </Callout>
       )}

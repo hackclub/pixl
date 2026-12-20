@@ -6033,7 +6033,7 @@ export const clearOrderFlag = guardedAction("clearOrderFlag", "owner", async (ac
     .update({ flagged_at: null, flagged_by: "", flag_note: "" })
     .eq("id", id);
   if (error) throw new Error(error.message);
-  await logOrderAction(id, "order_flag_cleared", "over-budget flag cleared", actorName(access));
+  await logOrderAction(id, "order_flag_cleared", "fulfillment flag cleared", actorName(access));
   revalidatePath("/fulfillment");
 });
 

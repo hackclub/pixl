@@ -108,6 +108,7 @@ The server listens on `PORT` (default `3000`).
 | `HACKATIME_CLIENT_SECRET` | Hackatime OAuth client secret | - |
 | `HACKATIME_REDIRECT_URI` | Hackatime OAuth redirect URI | `<config.urls.server>/hackatime/callback` |
 | `HACKATIME_SCOPES` | Hackatime OAuth scopes | - |
+| `HACKATIME_TRUST_API_KEY` | Optional Hackatime admin API key scoped to `users:read`. Enables verified trust checks for players without a usable linked Hackatime token. | - |
 | `SERVICE_KEY_PIXL_DASHBOARD` | `x-pixl-service-key` for the Pixl Dashboard backend; may only call `POST /auth/exchange` (min 32 chars) | - |
 | `SERVICE_KEY_INTERNAL_DASHBOARD` | `x-pixl-service-key` for the Internal Dashboard; may call `/api/admin/*` (min 32 chars) | - |
 | `SERVICE_KEY_PIXO` | `x-pixl-service-key` for Pixo; may call only the `/api/admin/*` routes listed in `PIXO_ADMIN_ROUTES` (currently none) | - |
@@ -115,6 +116,12 @@ The server listens on `PORT` (default `3000`).
 | `PIXORPHEUS_URL` | Base URL for Pixorpheus; enrolls Slack-linked players in `#pixl` after Hack Club login | - |
 | `DATABASE_URL` | Postgres connection string, used at runtime and by the Drizzle tooling | - |
 | `PORT` | Port the server listens on | `3000` |
+
+## Hackatime trust enforcement
+
+Apply `drizzle/0252_hackatime_trust.sql` before deploying the sweep. The sweep checks linked accounts through their OAuth profile. Set `HACKATIME_TRUST_API_KEY` to cover Slack-linked players without a usable OAuth token. Unverified lookups leave bans and orders alone.
+
+For a verified red flag, the sweep refunds pending orders without recorded spend. Orders already in fulfillment appear in the internal dashboard’s **Flagged** queue for staff to reconcile. A staff lift suppresses automatic enforcement for the same continuous red period.
 
 ## HTTP API
 

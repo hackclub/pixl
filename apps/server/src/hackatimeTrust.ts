@@ -11,15 +11,15 @@ import { sendModerationDm } from "./moderation.js";
 // Automatic enforcement of Hackatime's red trust flag (fraud conviction).
 // Treating a red player like a banned player reuses the one system every
 // surface already checks: a normal active row in `bans`, inserted here. That
-// blocks login, HTTP writes (http/requireAuth -> enforceActiveBans), new
+// blocks login, HTTP writes (http/requireSession -> enforceActiveBans), new
 // WebSocket connections and kicks connected ones (sweepBans).
 //
-// On top of the ban, any open order is cancelled through the same SQL RPCs
-// the dashboard's cancelOrder action uses (so pixels are refunded and stock
-// restored atomically), and the player gets an in-app notification + Slack DM.
+// Pending orders can be refunded automatically. Orders already in fulfillment
+// may have external spend, so staff reconcile them from the flagged queue.
 
 export const AUTO_TRUST_ACTOR = "Auto-mod (Hackatime red trust)";
 export const AUTO_TRUST_BAN_REASON = "Hackatime trust factor is red (fraud flag).";
+const ORDER_REVIEW_NOTE = "Hackatime red trust. Check for any purchase or grant already sent before cancelling or proceeding.";
 
 // Hackatime's trust factor changes rarely, so re-check each player every 2h.
 // A fetch failure keeps the previous cached level and retries on the next
@@ -32,7 +32,7 @@ const SWEEP_BUDGET_MS = 60_000;
 const SWEEP_LOCK_KEY = "pixl:hackatime-trust-sweep";
 
 export interface HackatimeTrustSweepDeps {
-  fetchTrust?: (slackId: string) => Promise<HackatimeTrust | null>;
+  fetchTrust?: (slackId: string, token: string | null) => Promise<HackatimeTrust | null>;
   notifyDm?: (slackId: string, text: string) => Promise<boolean>;
   pageSize?: number;
   concurrency?: number;
@@ -48,6 +48,7 @@ export interface HackatimeTrustSweepResult {
   failed: number;
   banned: number;
   ordersCancelled: number;
+  ordersFlagged: number;
   /** True when another sweep (or replica) held the lock. */
   skipped?: true;
 }
@@ -58,6 +59,7 @@ interface EnforcementOutcome {
   newBan: boolean;
   cancelledCount: number;
   totalRefunded: number;
+  flaggedCount: number;
   dmText: string | null;
 }
 
@@ -65,34 +67,77 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-// Record one trust result and, for red, apply the ban/order/notification side
-// effects in a single transaction. Per-player advisory lock plus `for update`
-// row locks make duplicate sweeps (mesh replicas, retries) idempotent: the
-// second one sees the ban and cancelled orders and writes nothing.
+interface TrustCandidate {
+  id: string;
+  slack_id: string;
+  hackatime_token: string | null;
+}
+
+// Serialize the cache update, ban and order changes. Lock orders before the
+// player row, matching the refund RPC's order-to-player lock order.
 async function recordTrustAndEnforce(
-  userId: string,
-  trust: HackatimeTrust,
+  candidate: TrustCandidate,
+  slackId: string,
+  trust: HackatimeTrust | null,
 ): Promise<EnforcementOutcome | null> {
+  const { id: userId } = candidate;
+  const red = isRedHackatimeTrustLevel(trust?.level);
   return sql.begin(async (tx: TransactionSql) => {
     await tx`select pg_advisory_xact_lock(hashtext(${`hackatime_trust:${userId}`}))`;
+    const orders = red ? await tx<{ id: string; item_name: string; can_refund: boolean }[]>`
+      select id::text as id, item_name,
+        (status = 'pending' and coalesce(hcb_link, '') = '' and actual_cost_usd is null
+          and ordered_at is null and credited_at is null
+          and position(${ORDER_REVIEW_NOTE} in flag_note) = 0) as can_refund
+      from shop_orders
+      where user_id = ${userId} and status in ('pending', 'claimed', 'ordered', 'credited')
+      order by shop_orders.id
+      for update
+    ` : [];
 
+    // HCA login or a reconnect could have changed the binding during the lookup.
+    const [player] = await tx`
+      select id from users
+      where id = ${userId}
+        and btrim(slack_id) = ${slackId}
+        and hackatime_token is not distinct from ${candidate.hackatime_token}
+      for no key update
+    `;
+    if (!player) return null;
+
+    // Failed lookups preserve trust only for the same Slack identity; they
+    // must not clear a continuous red period or invalidate an appeal.
     await tx`
-      insert into hackatime_trust (user_id, trust_level, checked_at)
-      values (${userId}, ${trust.level}, now())
-      on conflict (user_id) do update
-        set trust_level = excluded.trust_level, checked_at = now()
+      insert into hackatime_trust (user_id, slack_id, trust_level, checked_at, red_since)
+      values (${userId}, ${slackId}, ${trust?.level ?? ""}, now(), case when ${red} then now() end)
+      on conflict (user_id) do update set
+        slack_id = excluded.slack_id,
+        trust_level = case
+          when ${trust === null} and hackatime_trust.slack_id = excluded.slack_id
+            then hackatime_trust.trust_level
+          else excluded.trust_level
+        end,
+        checked_at = excluded.checked_at,
+        red_since = case
+          when hackatime_trust.slack_id = excluded.slack_id and (${red} or ${trust === null})
+            then coalesce(hackatime_trust.red_since, excluded.red_since)
+          else excluded.red_since
+        end
     `;
+    if (!red) return null;
 
-    if (!isRedHackatimeTrustLevel(trust.level)) return null;
-
-    const activeBans = await tx<{ id: number }[]>`
-      select id from bans
-      where user_id = ${userId}
-        and lifted_at is null
-        and (expires_at is null or expires_at > now())
-      limit 1
+    const bans = await tx<{ lifted_at: Date | null }[]>`
+      select b.lifted_at from bans b
+      join hackatime_trust t on t.user_id = b.user_id
+      where b.user_id = ${userId} and (
+        (b.lifted_at is null and (b.expires_at is null or b.expires_at > now()))
+        or (b.banned_by = ${AUTO_TRUST_ACTOR} and b.lifted_at >= t.red_since)
+      )
+      for no key update of b
     `;
-    const newBan = activeBans.length === 0;
+    if (bans.some((ban) => ban.lifted_at !== null)) return null;
+
+    const newBan = bans.length === 0;
     if (newBan) {
       await tx`
         insert into bans (user_id, reason, banned_by)
@@ -104,30 +149,35 @@ async function recordTrustAndEnforce(
       `;
     }
 
-    // Only stay in-flight, unshipped states are cancellable. Lock the rows so
-    // a concurrent dashboard cancel can't race us into a second notification.
-    const orders = await tx<{ id: number; status: string; item_name: string }[]>`
-      select id, status, item_name
-      from shop_orders
-      where user_id = ${userId}
-        and status in ('pending', 'claimed', 'ordered', 'credited')
-      order by id asc
-      for update
-    `;
+    let cancelledCount = 0;
+    let totalRefunded = 0;
+    let flaggedCount = 0;
+    for (const { id, item_name: itemName, can_refund: canRefund } of orders) {
+      if (!canRefund) {
+        const flagged = await tx`
+          update shop_orders
+          set flagged_at = coalesce(flagged_at, now()),
+              flagged_by = case when flagged_at is null then ${AUTO_TRUST_ACTOR} else flagged_by end,
+              flag_note = concat_ws(' ', ${ORDER_REVIEW_NOTE}::text, nullif(flag_note, ''))
+          where id = ${id} and position(${ORDER_REVIEW_NOTE} in flag_note) = 0
+          returning id
+        `;
+        if (flagged.length > 0) {
+          flaggedCount++;
+          await tx`
+            insert into mod_actions (user_id, action, detail, actor)
+            values (${userId}, 'order_flagged', ${`order #${id} "${itemName}": ${ORDER_REVIEW_NOTE}`}, ${AUTO_TRUST_ACTOR})
+          `;
+        }
+        continue;
+      }
 
-    const cancelled: { id: number; itemName: string; refunded: number }[] = [];
-    for (const order of orders) {
-      const id = Number(order.id);
-      const status = String(order.status);
-      const itemName = String(order.item_name ?? "");
-      const refundRows =
-        status === "pending"
-          ? await tx`select cancel_shop_order(${id}, ${AUTO_TRUST_ACTOR}) as refunded`
-          : await tx`select cancel_claimed_shop_order(${id}, ${AUTO_TRUST_ACTOR}) as refunded`;
-      const refunded = Number(
-        (refundRows[0] as { refunded?: unknown } | undefined)?.refunded ?? 0,
-      );
-      cancelled.push({ id, itemName, refunded });
+      const [refund] = await tx<{ refunded: number }[]>`
+        select cancel_shop_order(${id}::bigint, ${AUTO_TRUST_ACTOR}) as refunded
+      `;
+      const refunded = refund.refunded;
+      cancelledCount++;
+      totalRefunded += refunded;
 
       await tx`
         insert into notifications (user_id, title, body)
@@ -148,8 +198,6 @@ async function recordTrustAndEnforce(
       `;
     }
 
-    const cancelledCount = cancelled.length;
-    const totalRefunded = cancelled.reduce((sum, order) => sum + order.refunded, 0);
     const orderSummary =
       cancelledCount > 0
         ? `${cancelledCount === 1 ? "Your open order was" : `Your ${cancelledCount} open orders were`} cancelled and ${plural(totalRefunded, "pixel")} refunded.`
@@ -186,6 +234,7 @@ async function recordTrustAndEnforce(
       newBan,
       cancelledCount,
       totalRefunded,
+      flaggedCount,
       dmText,
     };
   });
@@ -210,7 +259,7 @@ async function mapWithConcurrency<T>(
 }
 
 async function runSweep(deps: HackatimeTrustSweepDeps): Promise<HackatimeTrustSweepResult> {
-  const fetchTrust = deps.fetchTrust ?? ((slackId: string) => fetchHackatimeTrust(slackId));
+  const fetchTrust = deps.fetchTrust ?? fetchHackatimeTrust;
   const notifyDm: NotifyDm =
     deps.notifyDm ?? ((slackId: string, text: string) => sendModerationDm(slackId, text));
   const pageSize = Math.max(1, deps.pageSize ?? SWEEP_PAGE_SIZE);
@@ -225,16 +274,17 @@ async function runSweep(deps: HackatimeTrustSweepDeps): Promise<HackatimeTrustSw
     failed: 0,
     banned: 0,
     ordersCancelled: 0,
+    ordersFlagged: 0,
   };
   const seen = new Set<string>();
 
   while (Date.now() - startedAt < budgetMs) {
-    const candidates = await sql<{ id: string; slack_id: string }[]>`
-      select u.id::text as id, u.slack_id
+    const candidates = await sql<TrustCandidate[]>`
+      select u.id::text as id, u.slack_id, u.hackatime_token
       from users u
       left join hackatime_trust t on t.user_id = u.id
       where u.slack_id is not null and btrim(u.slack_id) <> ''
-        and (t.user_id is null or t.checked_at < ${cutoff})
+        and (t.slack_id is distinct from btrim(u.slack_id) or t.checked_at < ${cutoff})
       order by t.checked_at asc nulls first, u.id asc
       limit ${pageSize}
     `;
@@ -247,57 +297,35 @@ async function runSweep(deps: HackatimeTrustSweepDeps): Promise<HackatimeTrustSw
       const slackId = candidate.slack_id.trim();
       let trust: HackatimeTrust | null;
       try {
-        trust = await fetchTrust(slackId);
+        trust = await fetchTrust(slackId, candidate.hackatime_token);
       } catch {
         trust = null;
       }
 
-      if (!trust) {
-        try {
-          // Keep any previously cached level, but record the attempt so a
-          // flaky lookup doesn't get retried on every sweep forever.
-          await sql`
-            insert into hackatime_trust (user_id, trust_level, checked_at)
-            values (${candidate.id}, '', now())
-            on conflict (user_id) do update set checked_at = now()
-          `;
-          result.checked++;
-        } catch (e) {
-          result.failed++;
-          console.error(
-            "[hackatime-trust] failed to record lookup error",
-            (e as Error)?.message ?? e,
-          );
-        }
-        return;
-      }
-
       try {
-        const outcome = await recordTrustAndEnforce(candidate.id, trust);
+        const outcome = await recordTrustAndEnforce(candidate, slackId, trust);
         result.checked++;
-        if (!outcome) return;
+        if (!outcome || !(outcome.newBan || outcome.cancelledCount || outcome.flaggedCount)) return;
         if (outcome.newBan) result.banned++;
         result.ordersCancelled += outcome.cancelledCount;
+        result.ordersFlagged += outcome.flaggedCount;
 
         audit({
           actorType: "service",
           actorId: "auto-mod",
-          action: outcome.newBan ? "moderation.auto_ban" : "moderation.auto_cancel_orders",
+          action: outcome.newBan ? "moderation.auto_ban"
+            : outcome.cancelledCount > 0 ? "moderation.auto_cancel_orders" : "moderation.auto_flag_orders",
           target: `user:${candidate.id}`,
           result: "ok",
           meta: {
             source: "hackatime_trust",
-            trust_level: trust.level,
+            trust_level: trust?.level,
             orders_cancelled: outcome.cancelledCount,
+            orders_flagged: outcome.flaggedCount,
             refunded_px: outcome.totalRefunded,
           },
         });
 
-        if (outcome.newBan || outcome.cancelledCount > 0) {
-          console.log(
-            `[hackatime-trust] ${candidate.id}: ${outcome.newBan ? "auto-banned" : "enforced red trust"}, cancelled ${outcome.cancelledCount} order(s), refunded ${outcome.totalRefunded} px`,
-          );
-        }
         if (outcome.dmText) {
           const text = outcome.dmText;
           try {
@@ -333,7 +361,7 @@ export async function sweepHackatimeTrust(
       select pg_try_advisory_lock(hashtext(${SWEEP_LOCK_KEY})) as locked
     `;
     if (!locked) {
-      return { checked: 0, failed: 0, banned: 0, ordersCancelled: 0, skipped: true };
+      return { checked: 0, failed: 0, banned: 0, ordersCancelled: 0, ordersFlagged: 0, skipped: true };
     }
     try {
       return await runSweep(deps);
@@ -354,9 +382,9 @@ export function startHackatimeTrustSweep(opts: { intervalMs?: number } = {}): vo
     void sweepHackatimeTrust()
       .then((result) => {
         if (result.skipped) return;
-        if (result.banned > 0 || result.ordersCancelled > 0) {
+        if (result.banned || result.ordersCancelled || result.ordersFlagged) {
           console.log(
-            `[hackatime-trust] swept ${result.checked}: banned ${result.banned}, cancelled ${result.ordersCancelled} order(s)`,
+            `[hackatime-trust] swept ${result.checked}: banned ${result.banned}, cancelled ${result.ordersCancelled} order(s), flagged ${result.ordersFlagged} for review`,
           );
         }
       })
