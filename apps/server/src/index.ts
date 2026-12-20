@@ -40,6 +40,7 @@ import { blockQueueCrawlers } from "./http/queueCrawlers.js";
 import { rateLimitKeyFor } from "./http/clientKey.js";
 import { attachWebSocketServer } from "./ws/gameServer.js";
 import { startLittleGuyForwarder } from "./littleGuy.js";
+import { startHackatimeTrustSweep } from "./hackatimeTrust.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -145,3 +146,4 @@ httpServer.listen(PORT, HOST, () => {
 });
 
 void startLittleGuyForwarder();
+startHackatimeTrustSweep();

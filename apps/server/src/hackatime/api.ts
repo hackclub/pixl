@@ -32,6 +32,42 @@ const DISCONNECTED: HackatimeStats = { connected: false, projects: [], totalSeco
 // which mirrors this date; change both together).
 export const HACKATIME_CUTOFF = hackatimeCutoffUnix;
 
+// Hackatime's own fraud signal for a user. The public endpoint masks the
+// internal "yellow"/suspected level to blue and only ever returns blue, red
+// (convicted) or green (trusted). Never throws: null means Hackatime was
+// unreachable or didn't recognize the user, which callers must treat as
+// "couldn't check", never as red.
+export interface HackatimeTrust {
+  level: string;
+  value: number;
+}
+
+export function isRedHackatimeTrustLevel(level: string | null | undefined): boolean {
+  const normalized = (level ?? "").trim().toLowerCase();
+  // "convicted" is the pre-2026 spelling kept by older data/records.
+  return normalized === "red" || normalized === "convicted";
+}
+
+export async function fetchHackatimeTrust(
+  slackId: string | null | undefined,
+): Promise<HackatimeTrust | null> {
+  const id = (slackId ?? "").trim();
+  if (!id) return null;
+  try {
+    const res = await fetch(
+      `${BASE}/api/v1/users/${encodeURIComponent(id)}/trust_factor`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) },
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { trust_level?: unknown; trust_value?: unknown };
+    if (typeof json.trust_level !== "string" || !json.trust_level) return null;
+    return { level: json.trust_level, value: Number(json.trust_value) || 0 };
+  } catch (e) {
+    console.error("[hackatime] trust fetch failed:", (e as Error)?.message ?? e);
+    return null;
+  }
+}
+
 export interface HackatimeSpan {
   start: number;
   end: number;
