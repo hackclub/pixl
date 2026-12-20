@@ -20,6 +20,11 @@ describe("readmeProseWordCount", () => {
     expect(readmeProseWordCount(md)).toBe(8);
   });
 
+  test("ignores script and style contents with extra closing tag attributes", () => {
+    const md = "Before <script>" + words(100) + "</SCRIPT\t\n bar> after <style>hidden</style data-x>";
+    expect(readmeProseWordCount(md)).toBe(2);
+  });
+
   test("counts Unicode prose and ignores standalone numeric values", () => {
     expect(readmeProseWordCount("こんにちは世界 Привет мир")).toBeGreaterThanOrEqual(3);
     expect(readmeProseWordCount("Step 1: Build 123 456 now")).toBe(3);

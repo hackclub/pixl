@@ -22,7 +22,7 @@ type ReadmeSources = {
 export function readmeProseWordCount(markdown: string): number {
   const prose = markdown
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(?:script|style)\b[^>]*>[\s\S]*?<\/\s*(?:script|style)\s*>/gi, " ")
+    .replace(/<(script|style)(?=[\s/>])[^>]*>[\s\S]*?<\/\s*\1(?=[\s/>])[^>]*>/gi, " ")
     .replace(/(?:\x60\x60\x60|~~~)[\s\S]*?(?:\x60\x60\x60|~~~)/g, " ")
     .replace(/^(?: {4}|\t).+$/gm, " ")
     .replace(/\x60[^\x60]*\x60/g, " ")
