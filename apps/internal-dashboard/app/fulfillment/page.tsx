@@ -288,7 +288,7 @@ export default async function FulfillmentPage({
     { key: "claimed", label: "Claimed", count: counts ? counts.claimed + counts.ordered + counts.credited : undefined },
     { key: "fulfilled", label: "Fulfilled", count: counts ? counts.done + counts.shipped : undefined },
     { key: "cancelled", label: "Cancelled", count: counts?.cancelled },
-    { key: "flagged", label: "Over budget", count: counts?.flagged },
+    { key: "flagged", label: "Flagged", count: counts?.flagged },
     { key: "all", label: "All", count: counts?.all },
   ];
 
@@ -437,7 +437,7 @@ export default async function FulfillmentPage({
               href={hrefFor({ status: "flagged", q: "", elig: null, verify: null, sort: "newest" })}
               className="fw-pipeline-flags"
             >
-              Over budget <strong>{counts.flagged.toLocaleString()}</strong>
+              Flagged <strong>{counts.flagged.toLocaleString()}</strong>
             </Link>
           </div>
           <nav className="fw-pipeline-stages" aria-label="Jump to an order stage">
@@ -465,7 +465,7 @@ export default async function FulfillmentPage({
             ) : null)}
           </div>
           <p className="fw-pipeline-note">
-            Select a stage to work on its orders. The over-budget queue is a flag, not an additional stage.
+            Select a stage to work on its orders. Flagged orders are also listed under their current stage.
           </p>
         </section>
       )}

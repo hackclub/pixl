@@ -533,12 +533,16 @@ export const db = {
   // Postgres functions the app calls through PostgREST's /rpc today
   // (buy_shop_item, credit_project_pixels, ...). They have to exist in the
   // target database; this only changes how they're invoked.
-  async rpc<T = any>(fn: string, args: Record<string, unknown> = {}): Promise<PgResult<T>> {
+  async rpc<T = any>(
+    fn: string,
+    args: Record<string, unknown> = {},
+    client: Pick<typeof sql, "unsafe"> = sql,
+  ): Promise<PgResult<T>> {
     try {
       const keys = Object.keys(args);
       const params = keys.map((k) => args[k]);
       const slots = keys.map((k, i) => `${ident(k)} => $${i + 1}`);
-      const rows = (await sql.unsafe(
+      const rows = (await client.unsafe(
         `select * from ${ident(fn)}(${slots.join(", ")})`,
         params as never[],
       )) as unknown as Record<string, unknown>[];

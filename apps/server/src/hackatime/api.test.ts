@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { fetchTrackedSecondsBetween, fetchTrackedSecondsSince, normalizeHackatimeProjects, uniqueProjectNames } from "./api";
+import {
+  fetchHackatimeTrust,
+  fetchTrackedSecondsBetween,
+  fetchTrackedSecondsSince,
+  isRedHackatimeTrustLevel,
+  normalizeHackatimeProjects,
+  uniqueProjectNames,
+} from "./api";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -40,4 +47,59 @@ test("normalizeHackatimeProjects stringifies, dedupes in order and caps at 50", 
 
 test("normalizeHackatimeProjects returns an empty list for anything that is not an array", () => {
   for (const bad of [undefined, null, "a", { 0: "a" }, 5]) expect(normalizeHackatimeProjects(bad)).toEqual([]);
+});
+
+test("isRedHackatimeTrustLevel only treats red/convicted as fraud", () => {
+  for (const level of ["red", "RED", " convicted "]) expect(isRedHackatimeTrustLevel(level)).toBe(true);
+  for (const level of ["blue", "green", "yellow", "", null, undefined]) {
+    expect(isRedHackatimeTrustLevel(level)).toBe(false);
+  }
+});
+
+test("trust lookup verifies the Slack ID on the authenticated profile", async () => {
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push(new URL(url).pathname);
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer player-token");
+    return Response.json({ slack_id: "U0123ABC", trust_factor: { trust_level: "red" } });
+  }) as unknown as typeof fetch;
+  expect(await fetchHackatimeTrust("U0123ABC", "player-token", "")).toEqual({ level: "red" });
+  expect(await fetchHackatimeTrust("U9876XYZ", "player-token", "")).toBeNull();
+  expect(calls).toEqual(["/api/v1/authenticated/me", "/api/v1/authenticated/me"]);
+});
+
+test("scoped trust lookup confirms the Slack ID on the exact Hackatime account", async () => {
+  const calls: string[] = [];
+  let accountSlackId = "U0123ABC";
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const { pathname, search } = new URL(url);
+    calls.push(pathname + search);
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer scoped-key");
+    return pathname.includes("lookup_slack_uid")
+      ? Response.json({ user_id: 42, slack_uid: "U0123ABC" })
+      : Response.json({ users: [{ id: 42, slack_uid: accountSlackId, trust_level: "red" }] });
+  }) as unknown as typeof fetch;
+  expect(await fetchHackatimeTrust("U0123ABC", null, "scoped-key")).toEqual({ level: "red" });
+  expect(calls).toEqual([
+    "/api/v1/users/lookup_slack_uid/U0123ABC",
+    "/api/admin/v1/user/info_batch?ids=42",
+  ]);
+
+  accountSlackId = "U9876XYZ";
+  expect(await fetchHackatimeTrust("U0123ABC", null, "scoped-key")).toBeNull();
+});
+
+test("trust lookup skips missing credentials and fails closed on bad responses", async () => {
+  let called = 0;
+  globalThis.fetch = (async () => {
+    called++;
+    return new Response("not found", { status: 404 });
+  }) as unknown as typeof fetch;
+  expect(await fetchHackatimeTrust("U0123ABC", null, "")).toBeNull();
+  expect(await fetchHackatimeTrust("  ", "player-token", "")).toBeNull();
+  expect(called).toBe(0);
+  expect(await fetchHackatimeTrust("U0123ABC", "player-token", "")).toBeNull();
+
+  globalThis.fetch = (async () => new Response("not json")) as unknown as typeof fetch;
+  expect(await fetchHackatimeTrust("U0123ABC", "player-token", "")).toBeNull();
 });

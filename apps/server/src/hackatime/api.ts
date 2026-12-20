@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { hackatimeCutoffUnix } from "../config.generated.js";
 
 // Thin client for the HackTime API. We only need the authenticated project
@@ -31,6 +32,79 @@ const DISCONNECTED: HackatimeStats = { connected: false, projects: [], totalSeco
 // client copy has to explain it (see htBlockerText in web/projects/index.html,
 // which mirrors this date; change both together).
 export const HACKATIME_CUTOFF = hackatimeCutoffUnix;
+
+const ME_PATH = "/api/v1/authenticated/me";
+
+export interface HackatimeTrust {
+  level: string;
+}
+
+export function isRedHackatimeTrustLevel(level: string | null | undefined): boolean {
+  const normalized = (level ?? "").trim().toLowerCase();
+  return normalized === "red" || normalized === "convicted";
+}
+
+const trustLevel = z.string().trim().toLowerCase().pipe(
+  z.enum(["blue", "green", "yellow", "red", "convicted"]),
+).transform((level) => level === "yellow" ? "blue" : level);
+const trustProfile = z.object({
+  slack_id: z.string(),
+  trust_factor: z.object({ trust_level: trustLevel }),
+});
+const slackLookup = z.object({ slack_uid: z.string(), user_id: z.number().int().positive() });
+const accountInfo = z.object({
+  users: z.array(z.object({
+    id: z.number().int().positive(),
+    slack_uid: z.string(),
+    trust_level: trustLevel,
+  })).length(1),
+});
+
+async function fetchTrustJson(path: string, credential: string, signal: AbortSignal): Promise<unknown> {
+  try {
+    const res = await fetch(BASE + path, {
+      headers: { Authorization: `Bearer ${credential}`, Accept: "application/json" },
+      signal,
+      redirect: "error",
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+// Identity and trust must come from the same authenticated response. The
+// public trust_factor route also matches usernames, so it cannot attest that
+// the result belongs to this Slack ID.
+export async function fetchHackatimeTrust(
+  slackId: string,
+  token: string | null,
+  adminKey = process.env.HACKATIME_TRUST_API_KEY,
+): Promise<HackatimeTrust | null> {
+  const id = slackId.trim();
+  if (!id) return null;
+  if (token) {
+    const me = trustProfile.safeParse(await fetchTrustJson(ME_PATH, token, AbortSignal.timeout(8000)));
+    if (me.success && me.data.slack_id === id) return { level: me.data.trust_factor.trust_level };
+  }
+
+  if (!adminKey) return null;
+  const signal = AbortSignal.timeout(8000);
+  const match = slackLookup.safeParse(await fetchTrustJson(
+    `/api/v1/users/lookup_slack_uid/${encodeURIComponent(id)}`, adminKey, signal,
+  ));
+  if (!match.success || match.data.slack_uid !== id) return null;
+
+  // The batch endpoint queries numeric IDs directly and returns slack_uid
+  // alongside trust_level. Confirm the association again after the lookup.
+  const info = accountInfo.safeParse(await fetchTrustJson(
+    `/api/admin/v1/user/info_batch?ids=${match.data.user_id}`, adminKey, signal,
+  ));
+  const account = info.success ? info.data.users[0] : undefined;
+  return account?.id === match.data.user_id && account.slack_uid === id
+    ? { level: account.trust_level }
+    : null;
+}
 
 export interface HackatimeSpan {
   start: number;
@@ -201,8 +275,6 @@ export async function fetchHackatimeStats(token: string | null): Promise<Hackati
 // checks this against the Pixl account that started the flow, so a token
 // for someone else's Hackatime (a consent link forwarded to another player)
 // is never stored. null = couldn't tell, which callers treat as a mismatch.
-const ME_PATH = "/api/v1/authenticated/me";
-
 export function hackatimeSlackIdFrom(body: unknown): string | null {
   type Ids = { slack_id?: unknown; slack_uid?: unknown };
   const o = body as (Ids & { user?: Ids; data?: Ids }) | null;

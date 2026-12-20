@@ -165,7 +165,7 @@ function OrdersCard({
                 {o.flagged_at && (
                   <div className="mt-1">
                     <Badge tone="danger" outline>
-                      Over budget
+                      Flagged
                     </Badge>
                   </div>
                 )}

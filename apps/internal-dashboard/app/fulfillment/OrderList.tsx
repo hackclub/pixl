@@ -108,7 +108,7 @@ export function OrderList({
                 <span className="fw-request-check-dot" aria-hidden="true" />
                 Funding: {fundingLabel}
               </span>
-              {o.flagged_at && <span className="fw-request-flag">Over budget</span>}
+              {o.flagged_at && <span className="fw-request-flag">Flagged</span>}
               {o.item_beacon_locked && <span className="fw-request-beacon">Beacon</span>}
             </span>
           </Link>
