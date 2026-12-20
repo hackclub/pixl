@@ -281,6 +281,80 @@ if (!adminUrl) {
       expect(dms[0].text).toContain("open order was cancelled and 30 pixels refunded");
     });
 
+    test("lifting a manual ban that covered first red detection suppresses the same red period", async () => {
+      const slackId = "UMANUALAPPEAL";
+      const userId = await createUser(slackId);
+      await db`insert into bans (user_id, reason, banned_by) values (${userId}, 'Manual reason', 'Staff')`;
+      const red = { [slackId]: { level: "red" } };
+      expect((await runSweep(red)).result.banned).toBe(0);
+      await db`update bans set lifted_at = now() where user_id = ${userId}`;
+      const orderId = await createOrder(userId, "pending", 30, "After manual lift");
+      const recheck = { recheckMs: 0 };
+
+      const samePeriod = await runSweep(red, recheck);
+      expect(samePeriod.result.banned).toBe(0);
+      expect(samePeriod.result.ordersCancelled).toBe(0);
+      expect((await db`select status from shop_orders where id = ${orderId}`)[0].status).toBe("pending");
+
+      await runSweep({ [slackId]: { level: "green" } }, recheck);
+      expect((await runSweep(red, recheck)).result.banned).toBe(1);
+    });
+
+    test("a purchase admitted before the sweep is cancelled and later purchases are refused", async () => {
+      const { canCreateShopOrder } = await import("./shopOrderAuthorization.js");
+      const slackId = "UORDERLOCK";
+      const userId = await createUser(slackId);
+      const admitted = Promise.withResolvers<void>();
+      const lookup = Promise.withResolvers<void>();
+      const purchase = db.begin(async (tx) => {
+        expect(await canCreateShopOrder(tx, userId)).toBe(true);
+        admitted.resolve();
+        await lookup.promise;
+        const [order] = await tx`
+          insert into shop_orders (user_id, item_name, price, status)
+          values (${userId}, 'In-flight order', 25, 'pending')
+          returning id
+        `;
+        return order.id;
+      });
+
+      await admitted.promise;
+      const sweep = runSweep({ [slackId]: { level: "red" } }, {
+        duringFetch: async (id) => {
+          if (id === slackId) lookup.resolve();
+        },
+      });
+      const [orderId, { result }] = await Promise.all([purchase, sweep]);
+      expect(result.banned).toBe(1);
+      expect(result.ordersCancelled).toBe(1);
+      expect((await db`select status from shop_orders where id = ${orderId}`)[0].status).toBe("cancelled");
+      expect(await db.begin((tx) => canCreateShopOrder(tx, userId))).toBe(false);
+    });
+
+    test("an order waiting on the sweep lock sees the ban committed while it waited", async () => {
+      const { lockPlayerShopOrders, canCreateShopOrder } = await import("./shopOrderAuthorization.js");
+      const { sql } = await import("./db/pgCompat.js");
+      const userId = await createUser("UORDERWAIT");
+      let buying: Promise<boolean> | undefined;
+      await db.begin(async (tx) => {
+        await lockPlayerShopOrders(tx, userId);
+        await tx`insert into bans (user_id, reason, banned_by) values (${userId}, 'Red', 'Auto-mod')`;
+        buying = sql.begin((buy) => canCreateShopOrder(buy, userId));
+        const deadline = Date.now() + 2000;
+        do {
+          const [row] = await tx`select exists (
+            select 1 from pg_locks
+            where database = (select oid from pg_database where datname = current_database())
+              and locktype = 'advisory' and not granted
+          ) as waiting`;
+          if (row.waiting) return;
+          await Bun.sleep(5);
+        } while (Date.now() < deadline);
+        throw new Error("Order did not wait for the sweep lock");
+      });
+      expect(await buying).toBe(false);
+    });
+
     test("staff lift remains effective until a verified non-red status ends the red period", async () => {
       const slackId = "UAPPEAL01";
       const userId = await createUser(slackId);

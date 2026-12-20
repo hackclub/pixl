@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
-import { orValue } from "../db/pgCompat.js";
+import { orValue, sql } from "../db/pgCompat.js";
 import { activeEvents } from "../events.js";
 import { levelFor } from "../xp.js";
 import { addNotification } from "./notifications.js";
@@ -9,6 +9,7 @@ import { pixorpheusUrl } from "../pixoUrl.js";
 import { decryptPII, encryptPII } from "../crypto.js";
 import { beaconUnlocks } from "../beacons.js";
 import { audit } from "../audit.js";
+import { canCreateShopOrder } from "../shopOrderAuthorization.js";
 import { z } from "zod";
 import { validate, v, optStr, optNum, params } from "../http/validate.js";
 
@@ -970,18 +971,23 @@ router.post("/api/shop/buy/:id", validate({ query: v.noQuery, params: params({ i
 
   // A review-locked item goes through claim_review_grant, which checks the
   // player has a grant earned and unspent under their row lock, one per order.
-  const { data, error } = reviewLocked
-    ? await db.rpc("claim_review_grant", { p_user_id: session.userId, p_item_id: id, p_note: note })
-    : await db.rpc("buy_shop_item", {
-        p_user_id: session.userId,
-        p_item_id: id,
-        p_option: option,
-        p_config: config,
-        p_quantity: quantity,
-        p_note: note,
-        p_stock_choice: stockChoice,
-        p_buyer_region: buyerRegion,
-      });
+  const { data, error } = await sql.begin(async (tx) => {
+    if (!(await canCreateShopOrder(tx, session.userId))) {
+      return { data: { ok: false, error: "banned" }, error: null };
+    }
+    return reviewLocked
+      ? db.rpc("claim_review_grant", { p_user_id: session.userId, p_item_id: id, p_note: note }, tx)
+      : db.rpc("buy_shop_item", {
+          p_user_id: session.userId,
+          p_item_id: id,
+          p_option: option,
+          p_config: config,
+          p_quantity: quantity,
+          p_note: note,
+          p_stock_choice: stockChoice,
+          p_buyer_region: buyerRegion,
+        }, tx);
+  }).catch((error: unknown) => ({ data: null, error }));
   if (error) {
     console.error("[shop] buy failed", error);
     return res.status(500).json({ ok: false });
@@ -998,7 +1004,7 @@ router.post("/api/shop/buy/:id", validate({ query: v.noQuery, params: params({ i
   if (!result.ok) {
     // "locked" comes from the Beacon check buy_shop_item runs under the row
     // lock (0217), same meaning as the route's own 403 locked above.
-    const status = result.error === "insufficient" ? 400 : result.error === "locked" ? 403 : 409;
+    const status = result.error === "insufficient" ? 400 : result.error === "locked" || result.error === "banned" ? 403 : 409;
     return res.status(status).json(result);
   }
 

@@ -1,8 +1,9 @@
 import { sql } from "../db/pgCompat.js";
 import { trialItemCreditTarget } from "../trialPayout.js";
+import { canCreateShopOrder } from "../shopOrderAuthorization.js";
 
 export type TrialClaim =
-  | { ok: false; error: "not_found" | "nothing_to_claim" | "trial_missing" }
+  | { ok: false; error: "not_found" | "nothing_to_claim" | "trial_missing" | "banned" }
   | { ok: true; choice: "item" | "pixels"; trialLabel: string; pixels: number; item?: string };
 
 export async function settleTrialReward(
@@ -12,6 +13,9 @@ export async function settleTrialReward(
   client: typeof sql = sql,
 ): Promise<TrialClaim> {
   return client.begin(async (tx) => {
+    if (choice === "item" && !(await canCreateShopOrder(tx, userId))) {
+      return { ok: false as const, error: "banned" as const };
+    }
     const projects = await tx`select id, name, status, sidequest_id, trial_reward_choice,
       trial_held_px, trial_prize_px, approved_hours from projects
       where id = ${projectId} and user_id = ${userId} for update`;

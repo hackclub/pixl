@@ -1181,7 +1181,7 @@ router.post("/api/projects/:id/trial-reward", validate({ query: v.noQuery, param
 
   try {
     const result = await settleTrialReward(id, session.userId, choice);
-    if (!result.ok) return res.status(result.error === "not_found" ? 404 : 400)
+    if (!result.ok) return res.status(result.error === "not_found" ? 404 : result.error === "banned" ? 403 : 400)
       .json({ ok: false, error: result.error });
 
     if (result.choice === "pixels") {

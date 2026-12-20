@@ -21,7 +21,7 @@ import {
   hackatimeCutoffLabel,
   submissionDeadline,
 } from "./_generated/config";
-import { orValue } from "@/lib/pgCompat";
+import { orValue, sql } from "@/lib/pgCompat";
 import { resubmitNotice } from "@/lib/resubmitNotice";
 import {
   notifyShopInsert,
@@ -7542,14 +7542,17 @@ export const claimReviewerFoodGrant = guardedAction("claimReviewerFoodGrant", "r
   if (!view) return fail("No Pixl account found for you, log into Pixl once first.");
   if (!view.itemId) return fail("The food grant isn't in the shop yet.");
   if (view.status.available < 1) return fail("You don't have a food grant to claim yet.");
-  const { data, error } = await db.rpc("claim_review_grant", {
-    p_user_id: view.userId,
-    p_item_id: view.itemId,
-    p_note: "Claimed from the review dashboard",
+  const { itemId, userId } = view;
+  const result = await sql.begin(async (tx) => {
+    const [check] = await tx<{ allowed: boolean }[]>`select can_create_shop_order(${userId}) as allowed`;
+    if (!check.allowed) return { ok: false, error: "banned" };
+    const [row] = await tx<{ result: { ok?: boolean; error?: string; price?: number } }[]>`
+      select claim_review_grant(${userId}, ${itemId}, 'Claimed from the review dashboard') as result
+    `;
+    return row.result;
   });
-  if (error) throw new Error(error.message);
-  const result = (data ?? {}) as { ok?: boolean; error?: string; price?: number };
   if (!result.ok) {
+    if (result.error === "banned") return fail("Your Pixl account is banned.");
     if (result.error === "insufficient") return fail(`Not enough pixels, the grant costs ${result.price ?? 220} px.`);
     return failedRedirect(`${back}?error=${encodeURIComponent("Couldn't claim it, try the shop instead.")}`);
   }

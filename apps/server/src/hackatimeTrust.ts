@@ -7,6 +7,7 @@ import {
   type HackatimeTrust,
 } from "./hackatime/api.js";
 import { sendModerationDm } from "./moderation.js";
+import { lockPlayerShopOrders } from "./shopOrderAuthorization.js";
 
 // Automatic enforcement of Hackatime's red trust flag (fraud conviction).
 // Treating a red player like a banned player reuses the one system every
@@ -83,7 +84,7 @@ async function recordTrustAndEnforce(
   const { id: userId } = candidate;
   const red = isRedHackatimeTrustLevel(trust?.level);
   return sql.begin(async (tx: TransactionSql) => {
-    await tx`select pg_advisory_xact_lock(hashtext(${`hackatime_trust:${userId}`}))`;
+    await lockPlayerShopOrders(tx, userId);
     const orders = red ? await tx<{ id: string; item_name: string; can_refund: boolean }[]>`
       select id::text as id, item_name,
         (status = 'pending' and coalesce(hcb_link, '') = '' and actual_cost_usd is null
@@ -131,7 +132,7 @@ async function recordTrustAndEnforce(
       join hackatime_trust t on t.user_id = b.user_id
       where b.user_id = ${userId} and (
         (b.lifted_at is null and (b.expires_at is null or b.expires_at > now()))
-        or (b.banned_by = ${AUTO_TRUST_ACTOR} and b.lifted_at >= t.red_since)
+        or b.lifted_at >= t.red_since
       )
       for no key update of b
     `;
