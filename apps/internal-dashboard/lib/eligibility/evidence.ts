@@ -648,8 +648,10 @@ export async function loadPlayerEvidence(
 
   for (const uid of userIds) {
     const projects = raw.filter((x) => x.p.userId === uid).map((x) => x.p);
+    // Player-wide blocks only. A banned project is not one: the engine drops
+    // its hours and restricts the order only when the player's other
+    // projects don't cover it (see evaluateEligibility).
     const restrictions: string[] = [];
-    if (projects.some((p) => p.banned)) restrictions.push("Player has a banned project.");
     out.set(uid, {
       userId: uid,
       projects,

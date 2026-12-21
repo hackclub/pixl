@@ -95,7 +95,7 @@ Supplier cost more than one cent above the budget forces `Review required`. Gran
 
 Evaluated in this precedence:
 
-1. `Restricted`: any restriction (currently: the player has a banned project).
+1. `Restricted`: any player-wide restriction, or a banned project that the player's other projects cannot cover. A banned project never counts toward funding; it only restricts the order when the remaining projects fall short, when the order is not otherwise `Covered`, or when the order is that banned project's own funding grant. When the other projects fully cover the order, the status stays `Covered` and the reasons note the excluded banned project.
 2. `Review required`: disputed hours (`projects.system_note`), a missing Airtable staging record, a duplicate repository, no project mapped to the player and no verified reviewer earnings, an inconsistent reviewer ledger, an over-budget flag, supplier cost above budget, or a zero-valued order.
 3. `Unverified`: commitments could not be loaded, evidence is older than `evidenceMaxAgeMs` (6h), or verified funding does not cover the order but unverified hours might.
 4. `Covered`: verified funding minus commitments covers the order, evidence is fresh.
@@ -121,7 +121,7 @@ The code never writes to Airtable (one GET helper, `fetchSubmissionState`, limit
 ## Known limitations
 
 - The queue badge uses cached Airtable state (5 min) and never calls Airtable per row; the selected order does a live read. A record deleted from Airtable shows as `Review required` only on the detail view until the cache turns over.
-- `Restricted` is only derived from banned projects. Other compliance restrictions need a data source.
+- `Restricted` is only derived from banned projects (see precedence above). Other compliance restrictions need a data source.
 - `lib/eligibility/claim.db.test.ts` runs against a real Postgres when `PIXL_TEST_DATABASE_URL` is set (it replays every migration, then 0229) and is skipped otherwise. It was run against PostgreSQL 18; with the advisory lock removed its concurrency tests fail.
 - Funding grants are linked to their order by name only; see reconciliation above. Historical grants approved before the order was inserted have no order and are counted as prior grants.
 - Hours are not reduced for commitments made against hours that were later deflated; a deflation can leave a negative balance, which shows as Insufficient for the player's next order.
