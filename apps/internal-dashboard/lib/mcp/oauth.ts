@@ -128,6 +128,28 @@ export function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+// Whether a consent-form POST came from our own consent page.
+//
+// Browsers serialize the Origin of a POST as the literal "null" when the page
+// that submitted it runs under Referrer-Policy: no-referrer (Fetch spec,
+// "append a request Origin header"), which the dashboard-wide headers set.
+// So "null" alone is not proof of a foreign page. In that case fall back to
+// Sec-Fetch-Site, which only the browser can set: "same-origin" means the
+// form was submitted from a page on this origin. A sandboxed frame or a
+// foreign page that also sends Origin: null reports "cross-site" or
+// "same-site", and is still refused. The CSRF cookie check runs after this.
+export function isSameOriginFormPost(
+  origin: string | null,
+  secFetchSite: string | null,
+  expectedOrigin: string,
+): boolean {
+  if (origin) {
+    if (origin === expectedOrigin) return true;
+    if (origin !== "null") return false;
+  }
+  return secFetchSite === "same-origin";
+}
+
 export interface AuthorizeRequest {
   clientId: string;
   redirectUri: string;

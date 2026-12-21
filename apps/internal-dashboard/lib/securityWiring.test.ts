@@ -170,6 +170,17 @@ describe("staff MCP OAuth", () => {
     expect(oauthCsp).toContain(`form-action ${REDIRECT_FORM_ACTION_SOURCES};`);
   });
 
+  test("consent form POST keeps a real Origin and the route tolerates Origin: null", () => {
+    // The global no-referrer policy turns the consent form's Origin into
+    // "null", which refused every Connect. The authorize entry overrides it.
+    const config = src("next.config.ts");
+    const oauthEntry = config.slice(config.indexOf('source: "/oauth/authorize"'));
+    expect(oauthEntry).toContain('{ key: "Referrer-Policy", value: "same-origin" }');
+    const authorize = src("app/oauth/authorize/route.ts");
+    expect(authorize).toContain('isSameOriginFormPost(origin, req.headers.get("sec-fetch-site"), expectedOrigin)');
+    expect(authorize).not.toContain("origin !== expectedOrigin");
+  });
+
   test("consumed-code reuse revokes same-label tokens, registration sweeps stale clients, and MCP resources are registered", () => {
     const token = src("app/oauth/token/route.ts");
     expect(token).toContain("findUsedCode(hashCode(code))");

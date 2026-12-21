@@ -74,6 +74,13 @@ const nextConfig: NextConfig = {
         source: "/oauth/authorize",
         headers: [
           { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai:* https://claude.com:* http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-ancestors 'none'; base-uri 'none'" },
+          // The global no-referrer policy makes browsers send "Origin: null"
+          // on the consent form's POST, which the route's same-origin check
+          // then refused ("This request came from somewhere else"), breaking
+          // every Connect. same-origin keeps the real Origin on that POST and
+          // still sends no Referer to any other site, including the client
+          // redirect after Allow.
+          { key: "Referrer-Policy", value: "same-origin" },
         ],
       },
     ];
