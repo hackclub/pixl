@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { loadOrderDetail } from "./actions";
+import { OrderPaneSkeleton } from "./Skeletons";
 
 // Selecting an order loads only that order's detail pane (loadOrderDetail)
 // and swaps it in place, so the queue is never re-listed on a click. The URL
@@ -179,29 +180,5 @@ export function OrderPane({ children, flash }: { children: ReactNode; flash?: Re
         </div>
       )}
     </section>
-  );
-}
-
-function OrderPaneSkeleton() {
-  return (
-    <div className="fw-detail fw-skeleton" role="status" aria-label="Loading request">
-      <div className="fw-skeleton-head">
-        <span className="fw-skeleton-block" style={{ width: 72, height: 72 }} />
-        <span className="fw-skeleton-lines">
-          <span className="fw-skeleton-bar" style={{ width: "70%", height: 20 }} />
-          <span className="fw-skeleton-bar" style={{ width: "45%" }} />
-          <span className="fw-skeleton-bar" style={{ width: "30%" }} />
-        </span>
-      </div>
-      <div className="fw-skeleton-steps">
-        {[0, 1, 2].map((i) => (
-          <span key={i} className="fw-skeleton-bar" style={{ height: 34 }} />
-        ))}
-      </div>
-      {[92, 80, 86, 60].map((w, i) => (
-        <span key={i} className="fw-skeleton-bar" style={{ width: `${w}%` }} />
-      ))}
-      <span className="fw-skeleton-block" style={{ width: "100%", height: 96 }} />
-    </div>
   );
 }
