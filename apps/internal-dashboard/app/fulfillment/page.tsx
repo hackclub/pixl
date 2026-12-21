@@ -33,6 +33,8 @@ import {
 import type { VerificationLabel } from "@/lib/eligibility/engine";
 import { shipsProvider } from "@/lib/eligibility/ships";
 import { ShipsSyncBar } from "./Funding";
+import { getCachedEligibility, orderFingerprint, setCachedEligibility } from "@/lib/eligibilityListCache";
+import { lastUpdated } from "@/lib/fulfillmentView";
 import { addFulfillerAction, removeFulfillerAction } from "@/app/actions";
 import { config } from "@/app/_generated/config";
 import {
@@ -57,6 +59,7 @@ import {
 import { SlackHandle } from "./SlackHandle";
 import { OrderList } from "./OrderList";
 import { OrderDetail } from "./OrderDetail";
+import { OrderNavProvider, OrderPane } from "./OrderNav";
 
 export const metadata = { title: "Fulfillment" };
 
@@ -229,12 +232,31 @@ export default async function FulfillmentPage({
   if (hasNext) loaded.pop();
 
   const nameFor = (o: ShopOrderRow) => (canSeeBuyerDetails(o, access) ? o.player_name : o.player_display_name);
-  let eligibility = new Map<number, EligibilityResult>();
+  // List badges come from a 30 s per-order memo, so selecting an order (a
+  // full server render) only re-evaluates orders that changed or expired
+  // instead of every listed player's funding on each click.
+  const eligibility = new Map<number, EligibilityResult>();
+  const evaluatedNow = new Set<number>();
   if (showingQueue && loaded.length > 0) {
-    try {
-      eligibility = await evaluateOrders(loaded, { liveAirtable: true, ships: shipsView ?? undefined });
-    } catch (e) {
-      console.error("fulfillment eligibility", (e as Error).message);
+    const misses: ShopOrderRow[] = [];
+    for (const o of loaded) {
+      const hit = getCachedEligibility(Number(o.id), orderFingerprint(o, lastUpdated(o)));
+      if (hit) eligibility.set(Number(o.id), hit);
+      else misses.push(o);
+    }
+    if (misses.length > 0) {
+      try {
+        const fresh = await evaluateOrders(misses, { liveAirtable: true, ships: shipsView ?? undefined });
+        for (const o of misses) {
+          const r = fresh.get(Number(o.id));
+          if (!r) continue;
+          eligibility.set(Number(o.id), r);
+          evaluatedNow.add(Number(o.id));
+          setCachedEligibility(Number(o.id), orderFingerprint(o, lastUpdated(o)), r);
+        }
+      } catch (e) {
+        console.error("fulfillment eligibility", (e as Error).message);
+      }
     }
   }
   const searched = loaded;
@@ -253,20 +275,23 @@ export default async function FulfillmentPage({
   const selected = orders.find((o) => Number(o.id) === requestedId) ?? orders[0] ?? null;
   const explicitSelection = selected !== null && Number(selected.id) === requestedId;
 
-  // The batch above already evaluated every loaded order, including the
-  // selected one. Only retry that single order if the batch failed, instead of
-  // repeating all of its project/funding queries for every page load.
-  if (selected && !eligibility.has(Number(selected.id))) {
+  // The selected order drives the action buttons, so it never relies on the
+  // list memo: evaluate it fresh unless the batch above just did.
+  const refreshSelected = async () => {
+    if (!selected || evaluatedNow.has(Number(selected.id))) return;
     try {
       const fresh = await evaluateOrders([selected], { liveAirtable: true, ships: shipsView ?? undefined });
-      for (const [id, r] of fresh) eligibility.set(id, r);
+      for (const [id, r] of fresh) {
+        eligibility.set(id, r);
+        setCachedEligibility(id, orderFingerprint(selected, lastUpdated(selected)), r);
+      }
     } catch (e) {
       console.error("fulfillment eligibility (selected)", (e as Error).message);
     }
-  }
+  };
 
   // Buyer PII is decrypted only for the selected order, gated by canSeeBuyerDetails.
-  // These four reads are independent; run them together.
+  // These reads (and the selected order's fresh eligibility) are independent; run them together.
   const selectedCanSee = selected ? canSeeBuyerDetails(selected, access) : false;
   const [buyerDetails, buyerCountries, history, economy] = await Promise.all([
     selected && selectedCanSee ? buyerDetailsByUserId([selected.user_id]) : Promise.resolve(new Map<string, BuyerDetails>()),
@@ -274,6 +299,7 @@ export default async function FulfillmentPage({
     selected ? listOrderUnfulfillments(Number(selected.id)) : Promise.resolve([]),
     // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
     access.isOwner ? shopEconomySummary() : Promise.resolve(null),
+    refreshSelected(),
   ]);
 
   const pipelineStages = counts ? [
@@ -475,7 +501,7 @@ export default async function FulfillmentPage({
       ) : showingLeaderboard ? (
         <FulfillmentLeaderboard />
       ) : (
-        <div className="fw-grid" data-explicit={explicitSelection ? "true" : undefined}>
+        <OrderNavProvider className="fw-grid" explicit={explicitSelection}>
           <section className="fw-list" aria-label="Requests">
             <div className="fw-list-head">
               <div className="fw-list-heading">
@@ -600,7 +626,7 @@ export default async function FulfillmentPage({
               </div>
             )}
           </section>
-          <section className="fw-pane" aria-label="Selected request">
+          <OrderPane>
             <Flash error={error?.slice(0, 300)} />
             {selected ? (
               <OrderDetail
@@ -618,8 +644,8 @@ export default async function FulfillmentPage({
             ) : (
               <EmptyState title="No request selected" icon="package" />
             )}
-          </section>
-        </div>
+          </OrderPane>
+        </OrderNavProvider>
       )}
     </div>
   );
