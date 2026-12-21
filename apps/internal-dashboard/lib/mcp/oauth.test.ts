@@ -5,6 +5,7 @@ import {
   codeMatches,
   escapeHtml,
   hashCode,
+  isSameOriginFormPost,
   isTrustedClientRedirect,
   isValidChallenge,
   newClientId,
@@ -261,5 +262,31 @@ describe("isTrustedClientRedirect", () => {
     expect(isTrustedClientRedirect("https://claude.ai.evil.example/cb")).toBe(false);
     expect(isTrustedClientRedirect("https://evil.example/cb")).toBe(false);
     expect(isTrustedClientRedirect("https://notclaude.ai/cb")).toBe(false);
+  });
+});
+
+describe("isSameOriginFormPost", () => {
+  const ours = "https://dash.pixl.hackclub.com";
+  test("accepts our own Origin", () => {
+    expect(isSameOriginFormPost(ours, "same-origin", ours)).toBe(true);
+    expect(isSameOriginFormPost(ours, null, ours)).toBe(true);
+  });
+  test("accepts Origin: null only when the browser says the post is same-origin", () => {
+    // What browsers send for a form POST from a no-referrer page.
+    expect(isSameOriginFormPost("null", "same-origin", ours)).toBe(true);
+    expect(isSameOriginFormPost("null", "cross-site", ours)).toBe(false);
+    expect(isSameOriginFormPost("null", "same-site", ours)).toBe(false);
+    expect(isSameOriginFormPost("null", "none", ours)).toBe(false);
+    expect(isSameOriginFormPost("null", null, ours)).toBe(false);
+  });
+  test("refuses a foreign Origin even if Sec-Fetch-Site claims same-origin", () => {
+    expect(isSameOriginFormPost("https://evil.example", "same-origin", ours)).toBe(false);
+    expect(isSameOriginFormPost("https://dash.pixl.hackclub.com.evil.example", "same-origin", ours)).toBe(false);
+    expect(isSameOriginFormPost("http://dash.pixl.hackclub.com", "same-origin", ours)).toBe(false);
+  });
+  test("a missing Origin needs Sec-Fetch-Site: same-origin", () => {
+    expect(isSameOriginFormPost(null, null, ours)).toBe(false);
+    expect(isSameOriginFormPost(null, "cross-site", ours)).toBe(false);
+    expect(isSameOriginFormPost(null, "same-origin", ours)).toBe(true);
   });
 });

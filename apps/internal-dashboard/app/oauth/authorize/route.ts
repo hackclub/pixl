@@ -9,6 +9,7 @@ import {
   CODE_TTL_MS,
   escapeHtml,
   hashCode,
+  isSameOriginFormPost,
   isTrustedClientRedirect,
   newCode,
   parseAuthorizeParams,
@@ -182,7 +183,9 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (Number.isFinite(declaredLength) && declaredLength > 16_384) {
     return errorPage("That request was too large.", 413);
   }
-  // A form post from our own consent page always carries our Origin.
+  // A form post from our own consent page carries our Origin, or "null"
+  // with Sec-Fetch-Site: same-origin under a no-referrer policy (see
+  // isSameOriginFormPost).
   const origin = req.headers.get("origin");
   const expectedOrigin = (() => {
     const base = baseUrl(req);
@@ -195,7 +198,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     return req.nextUrl.origin;
   })();
-  if (!origin || origin !== expectedOrigin) return errorPage("This request came from somewhere else.", 403);
+  if (!isSameOriginFormPost(origin, req.headers.get("sec-fetch-site"), expectedOrigin)) {
+    return errorPage("This request came from somewhere else.", 403);
+  }
 
   let form: FormData;
   try {
