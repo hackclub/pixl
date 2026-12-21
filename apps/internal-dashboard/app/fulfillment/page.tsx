@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requirePage } from "@/lib/guard";
 import {
   listShopOrders,
+  getHydratedShopOrder,
   listFulfillers,
   fulfillerStatsBySlackId,
   shopEconomySummary,
@@ -268,7 +269,15 @@ export default async function FulfillmentPage({
         );
 
   const requestedId = Number(orderParam);
-  const selected = orders.find((o) => Number(o.id) === requestedId) ?? orders[0] ?? null;
+  // The URL's order is rendered even when the current tab or filter hides it
+  // from the list (it may have just moved stage, or been loaded in place by
+  // OrderNav). That keeps the server pane, its refusal message and any
+  // post-action revalidation on the order the URL names.
+  const requestedOutsideList =
+    Number.isSafeInteger(requestedId) && requestedId > 0 && !orders.some((o) => Number(o.id) === requestedId)
+      ? await getHydratedShopOrder(requestedId)
+      : null;
+  const selected = orders.find((o) => Number(o.id) === requestedId) ?? requestedOutsideList ?? orders[0] ?? null;
   const explicitSelection = selected !== null && Number(selected.id) === requestedId;
 
   // The selected order drives the action buttons, so it never relies on the

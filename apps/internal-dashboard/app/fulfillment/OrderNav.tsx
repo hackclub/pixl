@@ -91,20 +91,26 @@ export function OrderNavProvider({
   const select = (id: number, href: string) => {
     if (id === pendingId) return;
     if (id === (urlOrderId ?? serverSelectedId) && pendingId === null) return;
+    // Already rendered (the server pane, or the last fetch): just point the
+    // URL at it; the effect below cancels anything in flight.
+    if (id === serverSelectedId || id === loaded?.id) {
+      window.history.pushState(null, "", href);
+      return;
+    }
     load(id, href);
   };
 
   // Back/forward (or any other URL change) to an order neither the server
-  // nor the last fetch rendered: load it in place. Also covers a first load
-  // whose ?order= is filtered out of the list (the server then renders the
-  // first row instead), so the pane matches the URL and the highlight.
+  // nor the last fetch rendered: load it in place. Landing on an order that
+  // is already shown cancels any load still in flight, so a slower request
+  // for an order the user left can't replace it.
   useEffect(() => {
-    if (urlOrderId === null || urlOrderId === serverSelectedId) {
+    if (urlOrderId === null || urlOrderId === serverSelectedId || urlOrderId === loaded?.id) {
       latest.current++;
       setPendingId(null);
       return;
     }
-    if (urlOrderId === loaded?.id || urlOrderId === pendingId) return;
+    if (urlOrderId === pendingId) return;
     load(urlOrderId, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlOrderId, serverSelectedId]);
