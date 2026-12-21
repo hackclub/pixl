@@ -445,6 +445,47 @@ describe("restrictions", () => {
     expect(r.status).toBe("restricted");
   });
 
+  test("several banned projects are named together and still restrict when uncovered", () => {
+    const r = run({
+      order: order({ pricePx: 500 }),
+      projects: [
+        project({ projectId: 1, name: "Banned one", banned: true }),
+        project({ projectId: 2, name: "Banned two", banned: true }),
+        project({ projectId: 3, approvedHours: 10 }),
+      ],
+    });
+    expect(r.status).toBe("restricted");
+    expect(r.reasons[0]!.message).toContain("Banned one, Banned two");
+  });
+
+  test("several banned projects use the plural wording when the order is covered", () => {
+    const r = run({
+      projects: [
+        project({ projectId: 1, name: "Banned one", banned: true }),
+        project({ projectId: 2, name: "Banned two", banned: true }),
+        project({ projectId: 3, approvedHours: 10 }),
+      ],
+    });
+    expect(r.status).toBe("covered");
+    expect(r.reasons.find((x) => x.code === "banned_project_excluded")!.message).toContain("Banned one, Banned two are banned");
+  });
+
+  test("a grant for a non-banned project does not restrict a covered order", () => {
+    const r = run({
+      order: order({ grantFaceUsd: 5, grantProjectId: 2 }),
+      projects: [project({ projectId: 1, banned: true }), project({ projectId: 2 })],
+    });
+    expect(r.reasons.some((x) => x.message === "This order funds a banned project.")).toBe(false);
+  });
+
+  test("a banned project turns an unverified order into restricted with the new reason first", () => {
+    const r = run({
+      projects: [project({ projectId: 1, banned: true }), project({ projectId: 2, unified: "pending" })],
+    });
+    expect(r.status).toBe("restricted");
+    expect(r.reasons[0]!.code).toBe("restricted");
+  });
+
   test("the banned project's own funding grant stays restricted", () => {
     const r = run({
       order: order({ grantFaceUsd: 5, grantProjectId: 1 }),
