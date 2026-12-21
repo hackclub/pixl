@@ -31,7 +31,7 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
         coalesce(sum(p.approved_hours) FILTER (WHERE p.status = 'approved'), 0)::float AS approved_hours,
         coalesce(sum(p.hackatime_seconds) FILTER (WHERE coalesce(p.first_shipped_at, p.shipped_at) <= r.created_at), 0)::float / 3600 AS hackatime_hours
       FROM projects p
-      WHERE p.user_id = r.user_id AND p.banned_at IS NULL
+      WHERE p.user_id = r.user_id AND (p.banned_at IS NULL OR p.banned_at > r.created_at)
     ) pj ON true
     LEFT JOIN LATERAL (
       -- Wait per project: first ship to its first verdict, both before the answer.
@@ -46,7 +46,7 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
           AND ra.created_at <= r.created_at
           AND ra.created_at >= coalesce(p.first_shipped_at, p.shipped_at)
           AND ra.verdict IN ('approved', 'needs_changes', 'first_pass_approved')
-        WHERE p.user_id = r.user_id AND p.banned_at IS NULL
+        WHERE p.user_id = r.user_id AND (p.banned_at IS NULL OR p.banned_at > r.created_at)
           AND coalesce(p.first_shipped_at, p.shipped_at) <= r.created_at
         GROUP BY p.id, p.first_shipped_at, p.shipped_at, p.rejected_at
       ) w

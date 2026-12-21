@@ -39,7 +39,10 @@ suite("NPS rows with experience facts", () => {
       insert into projects values
         (1,'${A}','approved',12,36000,'2026-11-01','2026-11-01',null,null),
         (2,'${A}','shipped',null,7200,'2026-11-28','2026-11-28',null,null),
-        (3,'${A}','shipped',null,99999,'2026-12-10','2026-12-10',null,null);
+        (3,'${A}','shipped',null,99999,'2026-12-10','2026-12-10',null,null),
+        -- Banned before answering: left out. Banned after: still counts.
+        (4,'${A}','shipped',null,360000,'2026-11-02','2026-11-02',null,'2026-11-15'),
+        (5,'${B}','shipped',null,3600,'2026-11-25','2026-11-25',null,'2026-12-20');
       insert into review_audits values (1,1,'needs_changes','2026-11-03'), (2,1,'approved','2026-11-05');
       -- A: one order fulfilled in 4 days, one fulfilled only after answering (still open then).
       insert into shop_orders values
@@ -71,10 +74,10 @@ suite("NPS rows with experience facts", () => {
     expect(a.isStaff).toBe(false);
   });
 
-  test("a player with nothing yet gets zeros and nulls", async () => {
+  test("a project banned after answering still counts", async () => {
     const rows = await listNpsRows(db);
     const b = rows.find((r) => r.score === 10)!;
-    expect(b).toMatchObject({ shipped: 0, orders: 0, tickets: 0, avgReviewWaitHours: null, avgFulfilDays: null, waitingOnReview: false, isStaff: true });
+    expect(b).toMatchObject({ shipped: 1, hackatimeHours: 1, waitingOnReview: true, orders: 0, tickets: 0, avgReviewWaitHours: null, avgFulfilDays: null, isStaff: true });
     for (const r of rows) expect(Object.keys(r)).not.toContain("userId");
   });
 });
