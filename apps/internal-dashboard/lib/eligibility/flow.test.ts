@@ -314,6 +314,18 @@ describe("evidence loading", () => {
     expect(r.status).toBe("restricted");
   });
 
+  test("a banned project does not restrict a player whose other projects cover the order", async () => {
+    const owned = [
+      proj({ id: 1, name: "Banned", banned_at: "2026-10-01" }),
+      proj({ id: 2, name: "Clean", repo_url: "https://github.com/a/c", airtable_record_id: "recCCCCCCCCCCCCCC" }),
+    ];
+    const ev = await loadPlayerEvidence([U1], { liveAirtable: false, sql: fakeSql({ owned }), verifier: confirming, now: NOW });
+    expect(ev.get(U1)!.meta.restrictions).toEqual([]);
+    const r = evaluateFromEvidence(ev.get(U1)!, toOrderInput(orderRow() as never), POLICIES["2026-10-22.1"], NOW);
+    expect(r.status).toBe("covered");
+    expect(r.reasons.some((x) => x.code === "banned_project_excluded")).toBe(true);
+  });
+
   test("ledger rows are matched to the right player", async () => {
     const ev = await loadPlayerEvidence([U1], {
       liveAirtable: false,

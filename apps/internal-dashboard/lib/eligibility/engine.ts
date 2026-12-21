@@ -508,6 +508,11 @@ export function evaluateEligibility(input: EligibilityInput): EligibilityResult 
 
   for (const r of meta.restrictions) add("restricted", r);
   const restricted = meta.restrictions.length > 0;
+  // A banned project never funds anything (classifyProjects excludes it), but
+  // it only blocks this order when the player's other projects fall short, or
+  // when the order is the banned project's own funding grant.
+  const bannedProjects = [...new Map(input.projects.filter((p) => p.banned).map((p) => [p.projectId, p])).values()];
+  const grantForBannedProject = order.grantProjectId != null && bannedProjects.some((p) => p.projectId === order.grantProjectId);
 
   const reviewReasons: Reason[] = [];
   if (lines.some((l) => l.counted !== "excluded" && input.projects.find((p) => p.projectId === l.projectId)?.disputed)) {
@@ -590,6 +595,22 @@ export function evaluateEligibility(input: EligibilityInput): EligibilityResult 
   } else {
     status = "insufficient";
     add("insufficient_verified", "Verified funding is below the order after previous commitments.");
+  }
+
+  if (status !== "restricted" && bannedProjects.length > 0) {
+    const names = bannedProjects.map((p) => p.name).join(", ");
+    const isAre = bannedProjects.length === 1 ? "is" : "are";
+    if (status === "covered" && !grantForBannedProject) {
+      add("banned_project_excluded", `${names} ${isAre} banned and not counted; the player's other projects still cover this order.`);
+    } else {
+      status = "restricted";
+      reasons.unshift({
+        code: "restricted",
+        message: grantForBannedProject
+          ? "This order funds a banned project."
+          : `Player has a banned project (${names}), and their other projects don't cover this order.`,
+      });
+    }
   }
 
   if (!meta.unifiedAvailable && input.projects.length > 0) add("unified_unavailable", "Ships could not be read, so project hours cannot be confirmed.");
