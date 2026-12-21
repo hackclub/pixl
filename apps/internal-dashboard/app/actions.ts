@@ -1,6 +1,7 @@
 "use server";
 
 import { claimOrderWithFunding, refreshCommitmentAmount } from "@/lib/eligibility/commit";
+import { handOffEligibility, orderFingerprint } from "@/lib/eligibilityListCache";
 import { releaseOrderClaim, settleGrant, settleItemFulfillment, unfulfillOrder as unfulfillOrderInDb } from "@/lib/fulfillmentShip";
 import { fulfillmentPayoutPixels, isGrantOrder, GRANT_FULFILLMENT_PAYOUT_PIXELS } from "@/lib/fulfillmentGrant";
 import { manualShipsRefresh, shipsProvider } from "@/lib/eligibility/ships";
@@ -141,7 +142,8 @@ import {
 import { audit } from "@/lib/audit";
 import { clampReviewPanelWidth, parseStaffSettings, type StaffSettings } from "@/lib/staffSettings";
 import { MAX_CUSTOM_REVIEW_MACROS, parseCustomReviewMacros } from "@/lib/reviewMacros";
-import { getStaffSettings, saveStaffSettingsRow } from "@/lib/db";
+import { getHydratedShopOrder, getStaffSettings, saveStaffSettingsRow } from "@/lib/db";
+import { lastUpdated } from "@/lib/fulfillmentView";
 import { assigneeOf, earnsChangesHold, isAssignmentOverdue, type AssignmentFields } from "@/lib/reviewAssignment";
 import { GUIDELINES_VERSION } from "@/lib/guidelines";
 import { applyBlackoutDecision } from "@/lib/operationsReview";
@@ -5951,9 +5953,20 @@ export const claimOrder = guardedAction("claimOrder", "fulfiller", async (access
   }
   // Never fall back to a non-atomic update when the reservation RPC is missing.
   if (outcome.kind !== "claimed") throw new Error("Claim-only RPC is not installed.");
-  if (outcome.code === "claimed") {
-    await logOrderAction(id, "order_reserved", "assigned without purchase", actorName(access), order);
-  }
+  // The claim just evaluated this player's funding live: hand that result to
+  // the page the redirect renders, so it doesn't run the same live Airtable
+  // and ships lookup again. Both run in parallel with the audit line.
+  const handOff = async () => {
+    if (!outcome.result) return;
+    const row = await getHydratedShopOrder(id);
+    if (row) handOffEligibility(id, orderFingerprint(row, lastUpdated(row)), outcome.result);
+  };
+  await Promise.all([
+    handOff().catch((e) => console.error("claimOrder handoff", (e as Error).message)),
+    outcome.code === "claimed"
+      ? logOrderAction(id, "order_reserved", "assigned without purchase", actorName(access), order)
+      : Promise.resolve(),
+  ]);
   revalidatePath("/fulfillment");
   redirect(`/fulfillment?mine=1&order=${id}`);
 });
