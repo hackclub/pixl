@@ -4,17 +4,13 @@ import { requirePage } from "@/lib/guard";
 import {
   listShopOrders,
   listFulfillers,
-  listOrderUnfulfillments,
-  buyerDetailsByUserId,
-  buyerCountriesByUserId,
   fulfillerStatsBySlackId,
   shopEconomySummary,
   shopOrderStatusCounts,
   type ShopOrderRow,
-  type BuyerDetails,
   type ShopEconomySummary,
 } from "@/lib/db";
-import { canOpenFulfillmentTab, canSeeBuyerDetails, isOwnOrder } from "@/lib/fulfillmentAccess";
+import { canOpenFulfillmentTab, canSeeBuyerDetails } from "@/lib/fulfillmentAccess";
 import { evaluateOrders } from "@/lib/eligibility/evidence";
 import type { EligibilityResult, EligibilityStatus } from "@/lib/eligibility/engine";
 import {
@@ -58,7 +54,7 @@ import {
 } from "@/app/_ui/ui";
 import { SlackHandle } from "./SlackHandle";
 import { OrderList } from "./OrderList";
-import { OrderDetail } from "./OrderDetail";
+import { renderOrderPane } from "./orderPane";
 import { OrderNavProvider, OrderPane } from "./OrderNav";
 
 export const metadata = { title: "Fulfillment" };
@@ -276,30 +272,17 @@ export default async function FulfillmentPage({
   const explicitSelection = selected !== null && Number(selected.id) === requestedId;
 
   // The selected order drives the action buttons, so it never relies on the
-  // list memo: evaluate it fresh unless the batch above just did.
-  const refreshSelected = async () => {
-    if (!selected || evaluatedNow.has(Number(selected.id))) return;
-    try {
-      const fresh = await evaluateOrders([selected], { liveAirtable: true, ships: shipsView ?? undefined });
-      for (const [id, r] of fresh) {
-        eligibility.set(id, r);
-        setCachedEligibility(id, orderFingerprint(selected, lastUpdated(selected)), r);
-      }
-    } catch (e) {
-      console.error("fulfillment eligibility (selected)", (e as Error).message);
-    }
-  };
-
-  // Buyer PII is decrypted only for the selected order, gated by canSeeBuyerDetails.
-  // These reads (and the selected order's fresh eligibility) are independent; run them together.
-  const selectedCanSee = selected ? canSeeBuyerDetails(selected, access) : false;
-  const [buyerDetails, buyerCountries, history, economy] = await Promise.all([
-    selected && selectedCanSee ? buyerDetailsByUserId([selected.user_id]) : Promise.resolve(new Map<string, BuyerDetails>()),
-    selected && !selectedCanSee ? buyerCountriesByUserId([selected.user_id]) : Promise.resolve(new Map<string, string>()),
-    selected ? listOrderUnfulfillments(Number(selected.id)) : Promise.resolve([]),
+  // list memo: renderOrderPane evaluates it fresh unless the batch above just
+  // did. Buyer PII is decrypted only for it, gated by canSeeBuyerDetails.
+  const [pane, economy] = await Promise.all([
+    selected
+      ? renderOrderPane(selected, access, {
+          ships: shipsView,
+          ...(evaluatedNow.has(Number(selected.id)) ? { eligibility: eligibility.get(Number(selected.id)) ?? null } : {}),
+        })
+      : Promise.resolve(null),
     // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
     access.isOwner ? shopEconomySummary() : Promise.resolve(null),
-    refreshSelected(),
   ]);
 
   const pipelineStages = counts ? [
@@ -501,7 +484,7 @@ export default async function FulfillmentPage({
       ) : showingLeaderboard ? (
         <FulfillmentLeaderboard />
       ) : (
-        <OrderNavProvider className="fw-grid" explicit={explicitSelection}>
+        <OrderNavProvider className="fw-grid" explicit={explicitSelection} serverSelectedId={selected ? Number(selected.id) : null}>
           <section className="fw-list" aria-label="Requests">
             <div className="fw-list-head">
               <div className="fw-list-heading">
@@ -626,24 +609,8 @@ export default async function FulfillmentPage({
               </div>
             )}
           </section>
-          <OrderPane>
-            <Flash error={error?.slice(0, 300)} />
-            {selected ? (
-              <OrderDetail
-                key={selected.id}
-                order={selected}
-                buyer={selectedCanSee ? buyerDetails.get(selected.user_id) : undefined}
-                country={selectedCanSee ? undefined : (buyerCountries.get(selected.user_id) ?? "")}
-                requesterName={nameFor(selected)}
-                ownOrder={isOwnOrder(selected, me, access.isOwner)}
-                mine={selected.claimed_by_slack === me}
-                canManage={access.isOwner}
-                eligibility={eligibility.get(Number(selected.id)) ?? null}
-                history={history}
-              />
-            ) : (
-              <EmptyState title="No request selected" icon="package" />
-            )}
+          <OrderPane flash={<Flash error={error?.slice(0, 300)} />}>
+            {pane ?? <EmptyState title="No request selected" icon="package" />}
           </OrderPane>
         </OrderNavProvider>
       )}
