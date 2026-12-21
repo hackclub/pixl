@@ -1,4 +1,5 @@
 import { unstable_rethrow } from "next/navigation";
+import { STALE_DEPLOY } from "@/app/_ui/staleDeploy";
 
 // Turns a failed server action call into a sentence a reviewer can act on,
 // instead of letting it bubble to app/error.tsx ("Something broke") and wipe
@@ -9,11 +10,7 @@ import { unstable_rethrow } from "next/navigation";
 // A tab left open across a deploy calls an action id the new build doesn't
 // have. The server logs "Failed to find Server Action"; the browser throws
 // 'Server Action "..." was not found on the server'. Both are matched.
-const STALE = /failed to find server action|was not found on the server|older or newer deployment/i;
-
-export function isStaleDeployError(e: unknown): boolean {
-  return STALE.test(e instanceof Error ? e.message : String(e ?? ""));
-}
+export { isStaleDeployError } from "@/app/_ui/staleDeploy";
 const NETWORK = /failed to fetch|networkerror|load failed|network request failed|fetch failed/i;
 // Next strips thrown messages from server actions in production builds.
 // React's minified form of the same message is "Minified React error #441".
@@ -25,7 +22,7 @@ export function actionErrorMessage(e: unknown, what: string): string {
   const digest =
     e && typeof e === "object" && "digest" in e && typeof e.digest === "string" ? e.digest : null;
 
-  if (STALE.test(message))
+  if (STALE_DEPLOY.test(message))
     return `Couldn't ${what}: the dashboard was updated since you opened this page. Your notes are kept in this browser, so reload the page and try again.`;
   if (NETWORK.test(message))
     return `Couldn't ${what}: the dashboard didn't answer (connection dropped, or a deploy is in progress). Your notes are still here. Wait a few seconds, reload to check whether it went through, then try again.`;

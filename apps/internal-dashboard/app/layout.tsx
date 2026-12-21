@@ -18,6 +18,7 @@ import type { NavModel } from "@/app/_ui/nav";
 import CommandPalette from "@/app/_ui/CommandPalette";
 import Tooltips from "@/app/_ui/Tooltips";
 import RouteProgress from "@/app/_ui/RouteProgress";
+import StaleDeployGuard from "@/app/_ui/StaleDeployGuard";
 import { buildNav } from "@/app/_ui/nav";
 import { Button, Icon, Mono } from "@/app/_ui/ui";
 
@@ -92,6 +93,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Suspense>
             <RouteProgress />
           </Suspense>
+          <StaleDeployGuard />
           <div className="admin-shell">{children}</div>
         </body>
       </html>
@@ -118,6 +120,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Suspense>
             <RouteProgress />
           </Suspense>
+          <StaleDeployGuard />
           <ReviewCelebration confetti={settings.confetti} sound={settings.sound} />
           <Tooltips />
           <header className="hc-topbar sticky top-0 z-20">

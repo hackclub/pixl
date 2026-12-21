@@ -2,29 +2,15 @@
 
 import { useEffect } from "react";
 import { Button, Card, EmptyState } from "@/app/_ui/ui";
+import { isStaleDeployError, reloadForStaleDeploy } from "@/app/_ui/staleDeploy";
 
-// Server Actions are versioned per build and this app auto-deploys on every
-// push to main, so a tab left open across a deploy holds stale action ids and
-// its next click fails with "Failed to find Server Action". next.config's
-// deploymentId catches most of these on navigation; this catches the rest by
-// reloading once (a sessionStorage flag stops a reload loop).
-// See https://nextjs.org/docs/messages/failed-to-find-server-action
-const STALE = /failed to find server action|was not found on the server|older or newer deployment/i;
-const RELOAD_FLAG = "pixl:stale-reload";
-
+// A stale tab (see app/_ui/staleDeploy.ts) reloads once instead of showing an
+// error. Layout-level errors are handled by app/global-error.tsx.
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  const isStaleDeploy = STALE.test(error.message);
+  const isStaleDeploy = isStaleDeployError(error);
 
   useEffect(() => {
-    if (!isStaleDeploy) return;
-    let reloaded = false;
-    try {
-      reloaded = sessionStorage.getItem(RELOAD_FLAG) === location.pathname;
-      sessionStorage.setItem(RELOAD_FLAG, location.pathname);
-    } catch {
-      // storage blocked: reload anyway
-    }
-    if (!reloaded) window.location.reload();
+    if (isStaleDeploy) reloadForStaleDeploy();
   }, [isStaleDeploy]);
 
   useEffect(() => {
