@@ -1,0 +1,150 @@
+/* ---- Dashboard-wide motion ----------------------------------------------
+   The fulfillment page's feel (PR #283), applied everywhere: springy but
+   short, transform and opacity only, and all of it off under reduced motion.
+   Entrance rules use :where() so they carry no specificity: any component
+   with its own animation (fulfillment rows, celebrations...) keeps it. */
+
+:root {
+  --hc-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --hc-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes hc-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hc-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hc-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- Route progress bar (RouteProgress.tsx) ---- */
+.hc-route-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 60;
+  height: 2px;
+  pointer-events: none;
+  transform-origin: left;
+  transform: scaleX(0);
+  opacity: 0;
+  background: linear-gradient(90deg, var(--primary), var(--hc-cyan));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 60%, transparent);
+}
+/* Creeps toward 90% and waits there; it never claims to be done early. */
+.hc-route-progress[data-phase="loading"] {
+  opacity: 1;
+  transform: scaleX(0.9);
+  transition: transform 8s cubic-bezier(0.05, 0.7, 0.1, 1), opacity 120ms ease;
+}
+.hc-route-progress[data-phase="done"] {
+  opacity: 0;
+  transform: scaleX(1);
+  transition: transform 180ms ease-out, opacity 260ms ease 160ms;
+}
+
+/* ---- Page entrance: sections cascade in when a section opens ---- */
+:where(.hc-page > *, .hc-page > :only-child > *) {
+  animation: hc-rise 380ms var(--hc-out) backwards;
+}
+:where(.hc-page > :nth-child(2), .hc-page > :only-child > :nth-child(2)) { animation-delay: 40ms; }
+:where(.hc-page > :nth-child(3), .hc-page > :only-child > :nth-child(3)) { animation-delay: 80ms; }
+:where(.hc-page > :nth-child(4), .hc-page > :only-child > :nth-child(4)) { animation-delay: 120ms; }
+:where(.hc-page > :nth-child(5), .hc-page > :only-child > :nth-child(5)) { animation-delay: 160ms; }
+:where(.hc-page > :nth-child(n + 6), .hc-page > :only-child > :nth-child(n + 6)) { animation-delay: 200ms; }
+
+/* Stat tiles and table rows: a short staggered rise (first 12 only). Rows
+   keep their React key across updates, so this plays on load and on a new
+   page of results, not on every refresh. */
+:where(.hc-stat-grid > *, .hc-table tbody tr) {
+  animation: hc-rise 340ms var(--hc-out) backwards;
+  animation-delay: calc(min(var(--row, 0), 11) * 24ms);
+}
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(2) { --row: 1; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(3) { --row: 2; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(4) { --row: 3; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(5) { --row: 4; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(6) { --row: 5; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(7) { --row: 6; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(8) { --row: 7; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(9) { --row: 8; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(10) { --row: 9; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(11) { --row: 10; }
+:where(.hc-stat-grid, .hc-table tbody) > :nth-child(n + 12) { --row: 11; }
+
+/* ---- Micro-interactions ---- */
+.hc-btn {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    filter 120ms ease,
+    box-shadow 200ms ease,
+    transform 200ms var(--hc-spring);
+}
+.hc-btn:active:not(:disabled) { transform: scale(0.96); transition-duration: 80ms; }
+
+.hc-nav-link {
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    filter 120ms ease,
+    transform 180ms var(--hc-spring);
+}
+.hc-nav-link:active { transform: scale(0.96); }
+.hc-nav-link .hc-nav-count { transition: transform 220ms var(--hc-spring); }
+.hc-nav-link:hover .hc-nav-count { transform: scale(1.08); }
+.hc-nav-menu[open] .hc-nav-menu-panel {
+  transform-origin: top left;
+  animation: hc-pop 220ms var(--hc-spring) backwards;
+}
+
+.hc-card[data-variant="interactive"] {
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 200ms ease,
+    transform 220ms var(--hc-spring);
+}
+.hc-card[data-variant="interactive"]:hover,
+.hc-card[data-variant="interactive"]:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px -14px color-mix(in srgb, var(--text) 45%, transparent);
+}
+.hc-card[data-variant="interactive"]:active { transform: translateY(0) scale(0.99); }
+
+.hc-table tbody tr { transition: background-color 120ms ease; }
+
+.hc-input,
+.hc-textarea {
+  transition: border-color 140ms ease, box-shadow 160ms ease, background-color 140ms ease;
+}
+
+/* ---- Shimmer skeletons (shared with fulfillment's fw-skeleton-*) ---- */
+.hc-skel-fade { animation: hc-fade 200ms ease 90ms both; }
+.hc-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  animation: hc-rise 360ms var(--hc-out) backwards;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+.hc-skel-row:first-child { border-top: 0; }
+.hc-skel-row > :nth-child(2) { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hc-route-progress,
+  :where(.hc-page > *, .hc-page > :only-child > *),
+  :where(.hc-stat-grid > *, .hc-table tbody tr),
+  .hc-btn, .hc-nav-link, .hc-nav-link .hc-nav-count, .hc-nav-menu[open] .hc-nav-menu-panel,
+  .hc-card[data-variant="interactive"], .hc-skel-fade, .hc-skel-row {
+    animation: none !important;
+    transition: none !important;
+  }
+  .hc-btn:active, .hc-nav-link:active, .hc-nav-link:hover .hc-nav-count,
+  .hc-card[data-variant="interactive"]:hover, .hc-card[data-variant="interactive"]:focus-visible,
+  .hc-card[data-variant="interactive"]:active { transform: none; }
+  .hc-route-progress[data-phase="loading"] { transform: scaleX(1); opacity: 0.6; }
+}
