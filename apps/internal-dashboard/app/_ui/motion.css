@@ -143,7 +143,7 @@
     animation: none !important;
     transition: none !important;
   }
-  .hc-btn:active, .hc-nav-link:active, .hc-nav-link:hover .hc-nav-count,
+  .hc-btn:active:not(:disabled), .hc-nav-link:active, .hc-nav-link:hover .hc-nav-count,
   .hc-card[data-variant="interactive"]:hover, .hc-card[data-variant="interactive"]:focus-visible,
   .hc-card[data-variant="interactive"]:active { transform: none; }
   .hc-route-progress[data-phase="loading"] { transform: scaleX(1); opacity: 0.6; }

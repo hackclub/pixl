@@ -159,6 +159,7 @@ export function OrderRowLink({
       aria-current={shownSelected ? "true" : undefined}
       aria-busy={pendingId === id ? "true" : undefined}
       className="fw-request-row"
+      data-no-progress
       data-selected={shownSelected ? "true" : undefined}
       data-pending={pendingId === id ? "true" : undefined}
     >

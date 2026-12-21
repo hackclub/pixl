@@ -5,9 +5,9 @@ import { useEffect, useRef, useState } from "react";
 
 // A thin bar along the top of the window from the moment an in-app link is
 // clicked until the new page has rendered, so every navigation gives instant
-// feedback even while the server is still working. Clicks a component already
-// handled itself (preventDefault, like the fulfillment rows) are left alone,
-// as are new-tab clicks, downloads, hash links and links to other sites.
+// feedback even while the server is still working. New-tab clicks, downloads,
+// hash links, links to other sites and links marked data-no-progress (the
+// fulfillment rows, which show their own indicator) are left alone.
 
 type Phase = "idle" | "loading" | "done";
 
@@ -16,7 +16,7 @@ const SAFETY_MS = 12_000;
 function isInternalNav(e: MouseEvent): boolean {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
   const a = (e.target as Element | null)?.closest?.("a");
-  if (!a || !a.href || a.hasAttribute("download")) return false;
+  if (!a || !a.href || a.hasAttribute("download") || a.closest("[data-no-progress]")) return false;
   if (a.target && a.target !== "_self") return false;
   let url: URL;
   try {
@@ -54,11 +54,11 @@ export default function RouteProgress() {
       // Never leave the bar stuck if a navigation is cancelled or fails.
       timers.current.push(window.setTimeout(finish, SAFETY_MS));
     };
-    // Capture would run before React's handlers and miss their
-    // preventDefault, so listen in the bubble phase on the document.
-    document.addEventListener("click", onClick);
+    // Capture phase: next/link calls preventDefault on every client-side
+    // navigation, so by the bubble phase a normal Link click looks cancelled.
+    document.addEventListener("click", onClick, true);
     return () => {
-      document.removeEventListener("click", onClick);
+      document.removeEventListener("click", onClick, true);
       clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
