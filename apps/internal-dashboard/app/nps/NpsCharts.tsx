@@ -11,7 +11,7 @@ const BUCKET_COLOR = {
   promoter: "var(--hc-green)",
 } as const;
 
-const BUCKET_LABEL = { detractor: "Detractors (0-6)", passive: "Passives (7-8)", promoter: "Promoters (9-10)" } as const;
+const BUCKET_LABEL = { detractor: "Unhappy (0-6)", passive: "Neutral (7-8)", promoter: "Happy (9-10)" } as const;
 
 function Swatch({ color }: { color: string }) {
   return <span aria-hidden className="inline-block size-3 shrink-0 rounded-sm" style={{ background: color }} />;

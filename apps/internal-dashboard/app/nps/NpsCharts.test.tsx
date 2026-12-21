@@ -6,9 +6,9 @@ import { bucketShares } from "@/lib/npsMath";
 describe("NPS charts render", () => {
   test("ShareBar names every bucket with its percentage and count", () => {
     const html = renderToStaticMarkup(<ShareBar shares={bucketShares([10, 10, 8, 3].map((score) => ({ score })))} />);
-    expect(html).toContain("Promoters (9-10)");
-    expect(html).toContain("Passives (7-8)");
-    expect(html).toContain("Detractors (0-6)");
+    expect(html).toContain("Happy (9-10)");
+    expect(html).toContain("Neutral (7-8)");
+    expect(html).toContain("Unhappy (0-6)");
     expect(html).toContain("50%");
     expect(html).toContain('role="img"');
   });

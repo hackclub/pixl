@@ -51,7 +51,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
   const header = (
     <PageHeader
       title="NPS"
-      description="Answers to the player survey, with who gave each written answer."
+      description="What players said in the survey, and who said it."
     />
   );
 
@@ -61,7 +61,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
         {header}
         <Card>
           <EmptyState title="No answers yet" icon="message">
-            The survey is only open to the people listed in NPS_PREVIEW_SLACK_IDS while NPS_MODE is preview. Answers show up here as soon as one comes in.
+            The survey is in preview, so only a small group of players can answer it right now. Answers show up here as they come in.
           </EmptyState>
         </Card>
       </>
@@ -92,19 +92,19 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
       <LinkTabs tabs={tabs} active={active} />
 
       <StatGrid>
-        <Stat label="NPS" value={signed(score)} icon="rep" tone={tone} hint="Promoters minus detractors, from -100 to 100" />
+        <Stat label="NPS" value={signed(score)} icon="rep" tone={tone} hint="Happy players minus unhappy ones. Goes from -100 to +100." />
         <Stat label="Answers" value={rows.length} icon="message" />
         <Stat label="Average score" value={mean} icon="pie-chart" hint="Out of 10" />
-        <Stat label="Promoters" value={`${shares.pct.promoters}%`} tone="success" hint={`${shares.promoters} answer${shares.promoters === 1 ? "" : "s"}`} />
-        <Stat label="Detractors" value={`${shares.pct.detractors}%`} tone="danger" hint={`${shares.detractors} answer${shares.detractors === 1 ? "" : "s"}`} />
+        <Stat label="Happy players" value={`${shares.pct.promoters}%`} tone="success" hint={`${shares.promoters} answer${shares.promoters === 1 ? "" : "s"}`} />
+        <Stat label="Unhappy players" value={`${shares.pct.detractors}%`} tone="danger" hint={`${shares.detractors} answer${shares.detractors === 1 ? "" : "s"}`} />
       </StatGrid>
 
       <StatGrid>
-        <Stat label="Hours shipped" value={withUnit(medHours, "h")} icon="clock" hint="Median Hackatime hours on projects shipped before answering" />
-        <Stat label="Review wait" value={withUnit(medWait, "h")} icon="view" hint="Median of each player's average wait from ship to first verdict" />
-        <Stat label="Fulfillment time" value={withUnit(medFulfil, "d")} icon="package" hint="Median of each player's average days from order to fulfilled" />
-        <Stat label="Opened a ticket" value={`${withTicket}%`} icon="support" hint="Answers from players who opened a help ticket before answering" />
-        <Stat label="Wrote something" value={written === null ? "-" : `${written}%`} icon="message" hint="Answers with a written reason or suggestion" />
+        <Stat label="Hours shipped" value={withUnit(medHours, "h")} icon="clock" hint="Typical hours logged on Hackatime before answering" />
+        <Stat label="Review wait" value={withUnit(medWait, "h")} icon="view" hint="Typical wait from shipping to the first review" />
+        <Stat label="Delivery time" value={withUnit(medFulfil, "d")} icon="package" hint="Typical days from order to delivery" />
+        <Stat label="Opened a ticket" value={`${withTicket}%`} icon="support" hint="Players who opened a help ticket before answering" />
+        <Stat label="Wrote something" value={written === null ? "-" : `${written}%`} icon="message" hint="Players who wrote a reason or an idea" />
       </StatGrid>
 
       {(weakest || lowestArea) && (
@@ -113,12 +113,12 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
           <ul className="m-0 flex flex-col gap-2 pl-5">
             {weakest && (
               <li>
-                <span className="font-bold">{weakest.label}</span> sits at NPS {signed(weakest.nps)}, {Math.abs(weakest.gap)} points under everyone ({weakest.n} answers).
+                <span className="font-bold">{weakest.label}</span> has NPS {signed(weakest.nps)}. That is {Math.abs(weakest.gap)} points below everyone ({weakest.n} answers).
               </li>
             )}
             {lowestArea && (
               <li>
-                Lowest rated area: <span className="font-bold">{lowestArea.label}</span> at {lowestArea.avg} / 5 ({lowestArea.n} ratings).
+                Lowest-rated area: <span className="font-bold">{lowestArea.label}</span>, {lowestArea.avg} out of 5 ({lowestArea.n} ratings).
               </li>
             )}
             {(() => {
@@ -126,7 +126,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
               if (!review || review.promoter === null || review.detractor === null) return null;
               return (
                 <li>
-                  Detractors waited a median {review.detractor}h for a verdict, promoters {review.promoter}h.
+                  Unhappy players waited {review.detractor}h for a review. Happy players waited {review.promoter}h.
                 </li>
               );
             })()}
@@ -135,7 +135,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
       )}
 
       <Card>
-        <CardHeader title="Who is happy" />
+        <CardHeader title="Happy, neutral and unhappy" />
         <ShareBar shares={shares} />
       </Card>
 
@@ -147,7 +147,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
       <Card>
         <CardHeader title="Rating by area" />
         <RatingBars items={ratings} />
-        <p className="hc-caption mt-3 text-xs">Rating each area is optional, so the number of answers behind each bar is in brackets.</p>
+        <p className="hc-caption mt-3 text-xs">Rating an area is optional. The number in brackets is how many players rated it.</p>
       </Card>
 
       <Card>
@@ -164,12 +164,12 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
             </tr>
           ))}
         </Table>
-        <p className="hc-caption mt-3 text-xs">Groups overlap, one player can be in several. Under 5 answers the number moves a lot, so treat it as a hint.</p>
+        <p className="hc-caption mt-3 text-xs">A player can be in more than one group. With under 5 answers the number jumps around, so take it as a rough guess.</p>
       </Card>
 
       <Card>
-        <CardHeader title="Promoters vs detractors" />
-        <Table headers={["Median", "Promoters", "Passives", "Detractors"]}>
+        <CardHeader title="Happy vs unhappy players" />
+        <Table headers={["Typical", "Happy (9-10)", "Neutral (7-8)", "Unhappy (0-6)"]}>
           {profiles.map((p) => (
             <tr key={p.key}>
               <td>{p.label}</td>
@@ -182,7 +182,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
           ))}
         </Table>
         <p className="hc-caption mt-3 text-xs">
-          What a typical player in each group had been through when they answered. Review wait and fulfillment time only count players who had a verdict or a fulfilled order, so the number of players behind each cell is in brackets.
+          What a typical player in each group had been through. Review wait and delivery time only count players who got a review or a delivered order. The number in brackets is how many players that is.
         </p>
       </Card>
 
@@ -194,7 +194,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
           </Card>
         ))}
       </div>
-      <p className="hc-caption -mt-3 text-xs">Faded bars have under 5 answers. Players with no reviewed project or no fulfilled order are left out of those two charts.</p>
+      <p className="hc-caption -mt-3 text-xs">Faded bars have fewer than 5 answers. Players with no reviewed project or no delivered order are not in those two charts.</p>
 
       {trend.length > 1 && (
         <Card>
@@ -222,7 +222,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
                   {r.reason && <p className="m-0 break-words whitespace-pre-wrap">{r.reason}</p>}
                   {r.fixText && (
                     <p className="m-0 break-words whitespace-pre-wrap">
-                      <Muted>For the next program: </Muted>
+                      <Muted>Idea for next time: </Muted>
                       {r.fixText}
                     </p>
                   )}
