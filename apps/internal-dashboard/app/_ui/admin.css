@@ -307,6 +307,26 @@ html[data-theme="light"] .admin-shell {
   cursor: not-allowed;
 }
 
+/* SubmitButton while its form runs: a spinner and a quick label crossfade,
+   and no "disabled" dimming, since it is busy rather than unavailable. */
+.hc-btn-label { display: inline-flex; align-items: center; gap: 6px; animation: hc-btn-label-in 160ms ease-out; }
+.hc-btn[data-pending="true"]:disabled { opacity: 0.85; cursor: progress; }
+.hc-btn-spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: hc-spin 600ms linear infinite;
+}
+@keyframes hc-btn-label-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes hc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .hc-btn-label { animation: none; }
+  .hc-btn-spinner { animation-duration: 1.6s; }
+}
+
 .hc-btn svg {
   margin-left: -3px;
 }
@@ -2530,8 +2550,26 @@ html[data-density="compact"] .hc-main {
 }
 @keyframes fw-shimmer { to { transform: translateX(100%); } }
 
+/* Order action buttons (claim, fulfil, flag...): springy hover and press,
+   a soft pulse while the action runs. The new current step pops in after. */
+.fw-actions .hc-btn { transition: transform 200ms var(--fw-spring), filter 120ms ease, background-color 120ms ease, box-shadow 200ms ease; }
+.fw-actions .hc-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--primary) 70%, transparent); }
+.fw-actions .hc-btn:active:not(:disabled) { transform: scale(0.95); box-shadow: none; transition-duration: 80ms; }
+.fw-actions .hc-btn[data-pending="true"] { animation: fw-btn-busy 1.1s ease-in-out infinite; }
+@keyframes fw-btn-busy {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 40%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 0%, transparent); }
+}
+.fw-pane-body .fw-step[data-state="current"] .fw-step-dot {
+  animation: fw-dot-pop 480ms var(--fw-spring) 160ms backwards, fw-ring 2.4s ease-out 640ms infinite;
+}
+@keyframes fw-dot-pop {
+  from { transform: scale(0.4); }
+  to { transform: scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .fw-request-row, .fw-request-row::before, .fw-request-row .fw-thumb,
+  .fw-request-row, .fw-request-row::before, .fw-request-row .fw-thumb, .fw-actions .hc-btn,
   .fw-pane-body, .fw-pane-body .fw-detail > *, .fw-step-dot,
   .fw-pipeline-stage, .fw-pipeline-track span, .fw-chip,
   .fw-header-menu[open] .fw-header-menu-popover, .fw-filters[open] .fw-filter-body,
@@ -2542,7 +2580,8 @@ html[data-density="compact"] .hc-main {
     transition: none !important;
   }
   .fw-request-row:active, .fw-pipeline-stage:hover, .fw-pipeline-stage:active,
-  .fw-chip:active, .fw-request-row:hover .fw-thumb, .fw-step:hover .fw-step-dot { transform: none; }
+  .fw-chip:active, .fw-request-row:hover .fw-thumb, .fw-step:hover .fw-step-dot,
+  .fw-actions .hc-btn:hover, .fw-actions .hc-btn:active { transform: none; }
   .fw-request-row[data-pending="true"]::after { background: var(--hc-cyan); }
 }
 

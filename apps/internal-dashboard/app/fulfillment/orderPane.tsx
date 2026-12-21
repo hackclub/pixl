@@ -45,7 +45,9 @@ export async function renderOrderPane(
   ]);
   return (
     <OrderDetail
-      key={order.id}
+      // Keyed on status too, so a claim or fulfil re-plays the entrance and
+      // the new current step pops.
+      key={`${order.id}-${order.status}-${order.flagged_at ? "f" : ""}`}
       order={order}
       buyer={canSee ? buyerDetails.get(order.user_id) : undefined}
       country={canSee ? undefined : (buyerCountries.get(order.user_id) ?? "")}
