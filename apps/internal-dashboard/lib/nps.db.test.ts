@@ -1,0 +1,80 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import postgres from "postgres";
+import { listNpsRows } from "./nps";
+
+const url = process.env.PIXL_TEST_DATABASE_URL;
+const suite = url ? describe : describe.skip;
+
+suite("NPS rows with experience facts", () => {
+  const name = "pixl_nps_" + randomBytes(5).toString("hex");
+  const admin = postgres(url!, { max: 1, onnotice: () => {} });
+  let db: ReturnType<typeof postgres>;
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  beforeAll(async () => {
+    await admin.unsafe("create database " + name);
+    const u = new URL(url!); u.pathname = "/" + name;
+    db = postgres(u.toString(), { max: 3, onnotice: () => {} });
+    await db.unsafe(`
+      create table users (id uuid primary key, slack_id text, display_name text, created_at timestamp not null);
+      create table admins (slack_id text);
+      create table fulfillers (slack_user_id text);
+      create table helpers (slack_user_id text);
+      create table projects (id bigint primary key, user_id uuid, status text, approved_hours real,
+        hackatime_seconds int not null default 0, shipped_at timestamptz, first_shipped_at timestamptz,
+        rejected_at timestamptz, banned_at timestamptz);
+      create table review_audits (id bigint primary key, project_id bigint, verdict text, created_at timestamptz);
+      create table shop_orders (id bigint primary key, user_id uuid, status text, created_at timestamptz,
+        fulfilled_at timestamptz, done_at timestamptz, shipped_at timestamptz);
+      create table tickets (msg_ts text primary key, opened_by_slack_id text, created_at timestamptz);
+      create table nps_responses (id bigserial primary key, user_id uuid, wave text, score smallint,
+        reason text not null default '', ratings jsonb not null default '{}', fix_text text not null default '',
+        created_at timestamptz);
+
+      insert into users values ('${A}','UA','Ann','2026-10-01'), ('${B}','UB','Bo','2026-11-20');
+      insert into helpers values ('UB');
+      -- A: one project reviewed after 48h, one shipped and still waiting at answer time,
+      -- one shipped after answering (must not count).
+      insert into projects values
+        (1,'${A}','approved',12,36000,'2026-11-01','2026-11-01',null,null),
+        (2,'${A}','shipped',null,7200,'2026-11-28','2026-11-28',null,null),
+        (3,'${A}','shipped',null,99999,'2026-12-10','2026-12-10',null,null);
+      insert into review_audits values (1,1,'needs_changes','2026-11-03'), (2,1,'approved','2026-11-05');
+      -- A: one order fulfilled in 4 days, one fulfilled only after answering (still open then).
+      insert into shop_orders values
+        (1,'${A}','done','2026-11-06',null,'2026-11-10',null),
+        (2,'${A}','shipped','2026-11-25','2026-12-05',null,null),
+        (3,'${A}','cancelled','2026-11-25',null,null,null);
+      insert into tickets values ('1','UA','2026-11-02'), ('2','UA','2026-12-15');
+      insert into nps_responses (user_id,wave,score,reason,created_at) values
+        ('${A}','2026-12',4,'slow','2026-12-01'),
+        ('${B}','2026-12',10,'','2026-12-02');
+    `);
+  });
+  afterAll(async () => { await db?.end(); await admin.unsafe("drop database " + name + " with (force)"); await admin.end(); });
+
+  test("counts everything as of the moment the player answered", async () => {
+    const rows = await listNpsRows(db);
+    const a = rows.find((r) => r.score === 4)!;
+    expect(a.shipped).toBe(2);
+    expect(a.hackatimeHours).toBe(12);
+    expect(a.approvedHours).toBe(12);
+    expect(a.avgReviewWaitHours).toBeCloseTo(48, 5);
+    expect(a.waitingOnReview).toBe(true);
+    expect(a.changesRequested).toBe(true);
+    expect(a.orders).toBe(2);
+    expect(a.avgFulfilDays).toBeCloseTo(4, 5);
+    expect(a.openOrders).toBe(1);
+    expect(a.tickets).toBe(1);
+    expect(a.tenureDays).toBeCloseTo(61, 0);
+    expect(a.isStaff).toBe(false);
+  });
+
+  test("a player with nothing yet gets zeros and nulls", async () => {
+    const rows = await listNpsRows(db);
+    const b = rows.find((r) => r.score === 10)!;
+    expect(b).toMatchObject({ shipped: 0, orders: 0, tickets: 0, avgReviewWaitHours: null, avgFulfilDays: null, waitingOnReview: false, isStaff: true });
+    for (const r of rows) expect(Object.keys(r)).not.toContain("userId");
+  });
+});

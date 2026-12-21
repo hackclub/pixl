@@ -133,3 +133,38 @@ export function TrendBars({ points }: { points: { wave: string; n: number; nps: 
     </div>
   );
 }
+
+// NPS per band of one metric (review wait, hours shipped...), same center-line
+// drawing as TrendBars. Bands with few answers are dimmed and flagged.
+export function BandBars({ bands }: { bands: { label: string; n: number; nps: number | null; low: boolean }[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {bands.map((b) => {
+        const v = b.nps ?? 0;
+        const half = Math.min(100, Math.abs(v)) / 2;
+        return (
+          <div key={b.label} className="flex items-center gap-3" title={`${b.label}: NPS ${b.nps ?? "n/a"} from ${b.n} answer${b.n === 1 ? "" : "s"}`}>
+            <div className="hc-caption w-28 shrink-0 text-sm">{b.label}</div>
+            <div
+              className="relative h-5 flex-1 rounded-md bg-[var(--sunken)]"
+              role="img"
+              aria-label={b.nps === null ? `${b.label}: no answers` : `${b.label}: NPS ${b.nps}`}
+              style={{ opacity: b.low ? 0.5 : 1 }}
+            >
+              <div className="absolute inset-y-0 left-1/2 w-px bg-[var(--border-strong)]" />
+              {b.nps !== null && v !== 0 && (
+                <div
+                  className="absolute inset-y-0 rounded-md"
+                  style={{ width: `${half}%`, [v > 0 ? "left" : "right"]: "50%", background: v > 0 ? "var(--hc-green)" : "var(--hc-red)" }}
+                />
+              )}
+            </div>
+            <div className="hc-mono w-28 shrink-0 text-sm">
+              {b.nps === null ? <Muted>-</Muted> : <span className={b.low ? "" : "font-bold"}>{b.nps > 0 ? `+${b.nps}` : b.nps}</span>} <Muted>({b.n})</Muted>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
