@@ -6,6 +6,7 @@ import "./globals.css";
 import "./_ui/admin.css";
 import "./_ui/themes.css";
 import "./_ui/fonts.css";
+import "./_ui/motion.css";
 import { fontVariables } from "./fonts";
 import { getAccess } from "@/lib/guard";
 import { getSession } from "@/lib/session";
@@ -16,6 +17,7 @@ import TopNav from "@/app/_ui/TopNav";
 import type { NavModel } from "@/app/_ui/nav";
 import CommandPalette from "@/app/_ui/CommandPalette";
 import Tooltips from "@/app/_ui/Tooltips";
+import RouteProgress from "@/app/_ui/RouteProgress";
 import { buildNav } from "@/app/_ui/nav";
 import { Button, Icon, Mono } from "@/app/_ui/ui";
 
@@ -87,6 +89,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     return (
       <html lang="en" className={fontVariables}>
         <body>
+          <Suspense>
+            <RouteProgress />
+          </Suspense>
           <div className="admin-shell">{children}</div>
         </body>
       </html>
@@ -110,6 +115,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     >
       <body>
         <div className="admin-shell">
+          <Suspense>
+            <RouteProgress />
+          </Suspense>
           <ReviewCelebration confetti={settings.confetti} sound={settings.sound} />
           <Tooltips />
           <header className="hc-topbar sticky top-0 z-20">
