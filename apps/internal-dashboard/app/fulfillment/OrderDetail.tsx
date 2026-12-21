@@ -409,7 +409,7 @@ export function OrderDetail({
 
       {visible.any && (
         <Panel title="Actions" icon="bolt">
-          <div className="flex flex-col gap-3">
+          <div className="fw-actions flex flex-col gap-3">
             {visible.primary && <OrderActions order={o} mine={mine} ownOrder={ownOrder} canManage={canManage} />}
             {visible.flag && <FlagControls order={o} canManage={canManage} budget={budget} />}
             {visible.contact && o.player_slack && (

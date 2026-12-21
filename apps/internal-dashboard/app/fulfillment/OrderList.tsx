@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { OrderRowLink } from "./OrderNav";
 import type { ShopOrderRow } from "@/lib/db";
 import { SHOP_CATEGORY_LABELS } from "@/lib/shopCategories";
 import { isSafeImageUrl } from "@/lib/safeUrl";
@@ -44,6 +44,18 @@ export function TypeBadge({ category }: { category: ShopOrderRow["item_category"
   return <Badge tone={typeTone(category)} outline>{TYPE_LABEL[category] ?? SHOP_CATEGORY_LABELS[category]}</Badge>;
 }
 
+function isFulfilled(o: ShopOrderRow): boolean {
+  return o.status === "done" || o.status === "shipped";
+}
+
+// Who fulfilled the order: the name stamped at fulfillment, else the
+// fulfiller who claimed it (legacy rows predate the stamp).
+export function fulfilledByLabel(o: Pick<ShopOrderRow, "fulfilled_by" | "claimed_by" | "claimed_by_slack">): string | null {
+  const name = o.fulfilled_by?.trim() || o.claimed_by?.trim();
+  if (name) return name;
+  return o.claimed_by_slack?.trim() ? `@${o.claimed_by_slack.trim()}` : null;
+}
+
 export function OrderList({
   orders,
   selectedId,
@@ -65,21 +77,14 @@ export function OrderList({
         const selected = o.id === selectedId;
         const funding = eligibility.get(Number(o.id)) ?? null;
         const age = ageLabel(lastUpdated(o), now);
+        const fulfiller = isFulfilled(o) ? fulfilledByLabel(o) : null;
         const fundingStatus = funding?.status ?? "unverified";
         const fundingLabel = funding ? ELIGIBILITY_SHORT[funding.status] : "Not loaded";
         const fundingHint = funding
           ? `${ELIGIBILITY_HINT[funding.status]}. ${funding.verificationSummary}`
           : "Funding evidence is unavailable. Review eligibility before acting.";
         return (
-          <Link
-            key={o.id}
-            href={hrefFor(o.id)}
-            scroll={false}
-            role="listitem"
-            aria-current={selected ? "true" : undefined}
-            className="fw-request-row"
-            data-selected={selected ? "true" : undefined}
-          >
+          <OrderRowLink key={o.id} id={Number(o.id)} href={hrefFor(o.id)} selected={selected}>
             <span className="fw-request-primary">
               <ItemThumb src={o.item_image_url} size={48} />
               <span className="fw-request-description">
@@ -110,8 +115,13 @@ export function OrderList({
               </span>
               {o.flagged_at && <span className="fw-request-flag">Flagged</span>}
               {o.item_beacon_locked && <span className="fw-request-beacon">Beacon</span>}
+              {fulfiller && (
+                <span className="fw-request-fulfiller" title={`Fulfilled by ${fulfiller}`}>
+                  Fulfilled by <strong>{fulfiller}</strong>
+                </span>
+              )}
             </span>
-          </Link>
+          </OrderRowLink>
         );
       })}
     </div>

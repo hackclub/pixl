@@ -3041,6 +3041,21 @@ export async function listUsedHcbGrantLinks(): Promise<string[]> {
   return rows.map((row) => String(row.link ?? "")).filter((link) => link !== "");
 }
 
+// A single order by id with the full fulfillment-list hydration (item
+// category, image, beacon lock, source URL), for loading one order's detail
+// pane without re-listing the queue.
+export async function getHydratedShopOrder(id: number): Promise<ShopOrderRow | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const { data, error } = await db.from("shop_orders").select("*").eq("id", id).maybeSingle();
+  if (error) {
+    console.error("getHydratedShopOrder", error.message);
+    return null;
+  }
+  if (!data) return null;
+  const [row] = await hydrateShopOrderRows([data as ShopOrderRow]);
+  return row ?? null;
+}
+
 // A single order by id, for the shipping-label print page - same row shape
 // as listShopOrders (player_name/player_slack resolved the same way), just
 // without the list/pagination machinery.

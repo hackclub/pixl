@@ -33,12 +33,23 @@ export default function SubmitButton({
       value={value}
       disabled={pending || disabled}
       aria-busy={pending}
+      data-pending={pending ? "true" : undefined}
       className={className}
       onClick={(e) => {
         if (confirm && !window.confirm(confirm)) e.preventDefault();
       }}
     >
-      {pending ? pendingLabel : children}
+      {/* Keyed so the label swap fades instead of snapping. */}
+      {pending ? (
+        <span key="pending" className="hc-btn-label">
+          <span className="hc-btn-spinner" aria-hidden="true" />
+          {pendingLabel}
+        </span>
+      ) : (
+        <span key="idle" className="hc-btn-label">
+          {children}
+        </span>
+      )}
     </button>
   );
 }
