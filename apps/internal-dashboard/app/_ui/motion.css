@@ -148,3 +148,82 @@
   .hc-card[data-variant="interactive"]:active { transform: none; }
   .hc-route-progress[data-phase="loading"] { transform: scaleX(1); opacity: 0.6; }
 }
+
+/* ---- Tabs: the underline grows in, segmented pills pop ---- */
+.hc-tab { position: relative; transition: color 160ms ease; }
+.hc-tab[aria-selected="true"] { border-bottom-color: transparent; }
+.hc-tab::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--primary);
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 280ms var(--hc-spring), opacity 160ms ease;
+}
+.hc-tab:hover::after { transform: scaleX(0.35); opacity: 0.45; }
+.hc-tab[aria-selected="true"]::after { transform: scaleX(1); opacity: 1; }
+.hc-tab:active { transform: translateY(1px); }
+
+.hc-segmented-item { transition: color 160ms ease, background-color 160ms ease, transform 180ms var(--hc-spring); }
+.hc-segmented-item:hover:not([aria-selected="true"]) { background: color-mix(in srgb, var(--surface) 45%, transparent); }
+.hc-segmented-item:active { transform: scale(0.96); }
+.hc-segmented-item[aria-selected="true"] { animation: hc-seg-in 300ms var(--hc-spring); }
+@keyframes hc-seg-in {
+  from { transform: scale(0.9); box-shadow: inset 0 0 0 1px transparent; }
+  to { transform: none; }
+}
+
+/* A tab's panel rises in each time it is shown (hidden -> shown restarts it). */
+[role="tabpanel"]:not([hidden]) { animation: hc-rise 300ms var(--hc-out); }
+
+/* ---- Callouts: slide in with their tone, icon gives a small nudge ---- */
+.hc-callout {
+  animation: hc-callout-in 420ms var(--hc-out) backwards;
+  transition: border-color 160ms ease, box-shadow 220ms ease;
+}
+.hc-callout:hover {
+  border-color: color-mix(in srgb, var(--tone) 55%, transparent);
+  box-shadow: 0 6px 22px -16px var(--tone);
+}
+.hc-callout > svg { animation: hc-nudge 560ms var(--hc-spring) 180ms backwards; }
+@keyframes hc-callout-in {
+  from { opacity: 0; transform: translateY(6px); box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 40%, transparent); }
+  60% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 0%, transparent); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hc-nudge {
+  0% { transform: scale(0.6) rotate(-12deg); opacity: 0; }
+  60% { transform: scale(1.12) rotate(4deg); opacity: 1; }
+  100% { transform: none; }
+}
+
+/* ---- Badges pop in; buttons lift on hover and their icon tilts ---- */
+.hc-badge { animation: hc-badge-in 320ms var(--hc-spring) 120ms backwards; }
+@keyframes hc-badge-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }
+
+.hc-btn:not(.hc-btn-ghost):hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--text) 60%, transparent);
+}
+.hc-btn svg { transition: transform 260ms var(--hc-spring); }
+.hc-btn:hover:not(:disabled) svg { transform: scale(1.12) rotate(-8deg); }
+
+/* ---- Disclosures open smoothly ---- */
+details[open] > :not(summary) { animation: hc-rise 260ms var(--hc-out); }
+summary { transition: color 140ms ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hc-tab, .hc-tab::after, .hc-segmented-item, .hc-segmented-item[aria-selected="true"],
+  [role="tabpanel"]:not([hidden]), .hc-callout, .hc-callout > svg, .hc-badge,
+  .hc-btn svg, details[open] > :not(summary) {
+    animation: none !important;
+    transition: none !important;
+  }
+  .hc-tab:active, .hc-segmented-item:active, .hc-btn:not(.hc-btn-ghost):hover:not(:disabled),
+  .hc-btn:hover:not(:disabled) svg { transform: none; }
+}

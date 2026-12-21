@@ -30,7 +30,7 @@ import {
 import type { VerificationLabel } from "@/lib/eligibility/engine";
 import { shipsProvider } from "@/lib/eligibility/ships";
 import { ShipsSyncBar } from "./Funding";
-import { getCachedEligibility, orderFingerprint, setCachedEligibility } from "@/lib/eligibilityListCache";
+import { getCachedEligibility, orderFingerprint, setCachedEligibility, takeFreshEligibility } from "@/lib/eligibilityListCache";
 import { lastUpdated } from "@/lib/fulfillmentView";
 import { addFulfillerAction, removeFulfillerAction } from "@/app/actions";
 import { config } from "@/app/_generated/config";
@@ -283,11 +283,20 @@ export default async function FulfillmentPage({
   // The selected order drives the action buttons, so it never relies on the
   // list memo: renderOrderPane evaluates it fresh unless the batch above just
   // did. Buyer PII is decrypted only for it, gated by canSeeBuyerDetails.
+  // A claim hands its own live result over (handOffEligibility), so the
+  // redirect after it doesn't wait on a second live evaluation.
+  const handedOff = selected
+    ? takeFreshEligibility(Number(selected.id), orderFingerprint(selected, lastUpdated(selected)))
+    : undefined;
   const [pane, economy] = await Promise.all([
     selected
       ? renderOrderPane(selected, access, {
           ships: shipsView,
-          ...(evaluatedNow.has(Number(selected.id)) ? { eligibility: eligibility.get(Number(selected.id)) ?? null } : {}),
+          ...(handedOff
+            ? { eligibility: handedOff }
+            : evaluatedNow.has(Number(selected.id))
+              ? { eligibility: eligibility.get(Number(selected.id)) ?? null }
+              : {}),
         })
       : Promise.resolve(null),
     // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
