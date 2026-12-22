@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requirePage } from "@/lib/guard";
@@ -37,14 +38,14 @@ import {
   activeFilterCount,
   filterParams,
   parseFilters,
-  toggle,
   type FilterSearchParams,
   type FulfillmentFilters,
 } from "@/lib/fulfillmentFilters";
 import { listOrderClaimers } from "@/lib/shopOrderSearch";
 import { SHOP_CATEGORIES, SHOP_CATEGORY_LABELS } from "@/lib/shopCategories";
 import { SHOP_REGIONS, SHOP_REGION_LABELS } from "@/lib/shopRegions";
-import { FilterChips, type FilterGroupProps } from "./FilterChips";
+import { FilterBar, type FilterGroup } from "./FilterBar";
+import { OrderPaneSkeleton } from "./Skeletons";
 import { addFulfillerAction, removeFulfillerAction } from "@/app/actions";
 import { config } from "@/app/_generated/config";
 import {
@@ -313,20 +314,20 @@ export default async function FulfillmentPage({
   const handedOff = selected
     ? takeFreshEligibility(Number(selected.id), orderFingerprint(selected, lastUpdated(selected)))
     : undefined;
-  const [pane, economy] = await Promise.all([
-    selected
-      ? renderOrderPane(selected, access, {
-          ships: shipsView,
-          ...(handedOff
-            ? { eligibility: handedOff }
-            : evaluatedNow.has(Number(selected.id))
-              ? { eligibility: eligibility.get(Number(selected.id)) ?? null }
-              : {}),
-        })
-      : Promise.resolve(null),
-    // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
-    access.isOwner ? shopEconomySummary() : Promise.resolve(null),
-  ]);
+  // Not awaited: the pane runs a live eligibility check, and the queue
+  // shouldn't wait on it to show a new filter's results.
+  const pane = selected
+    ? renderOrderPane(selected, access, {
+        ships: shipsView,
+        ...(handedOff
+          ? { eligibility: handedOff }
+          : evaluatedNow.has(Number(selected.id))
+            ? { eligibility: eligibility.get(Number(selected.id)) ?? null }
+            : {}),
+      })
+    : null;
+  // Owner-only: a financial rollup, not something a fulfiller needs to do the job.
+  const economy = access.isOwner ? await shopEconomySummary() : null;
 
   const pipelineStages = counts ? [
     { key: "pending" as const, label: "New", count: counts.pending },
@@ -386,54 +387,28 @@ export default async function FulfillmentPage({
                 ? "Nothing over budget right now"
                 : "Nothing here yet";
 
-  const filterHref = (next: Partial<FulfillmentFilters>) => hrefFor({ filters: { ...filters, ...next } });
-  // Multi-select group: each chip toggles its own value, "All" clears the group.
-  function group<K extends "elig" | "verify" | "type" | "region" | "flag" | "by">(
-    key: K,
-    title: string,
-    hint: string,
-    options: readonly FulfillmentFilters[K][number][],
-    label: (value: FulfillmentFilters[K][number]) => string,
-  ): FilterGroupProps {
-    const selected = filters[key] as FulfillmentFilters[K][number][];
-    return {
-      title,
-      hint,
-      chips: [
-        { label: "All", href: filterHref({ [key]: [] }), on: selected.length === 0 },
-        ...options.map((value) => ({
-          label: label(value),
-          href: filterHref({ [key]: toggle<FulfillmentFilters[K][number]>(selected, value) }),
-          on: selected.includes(value),
-        })),
-      ],
-    };
-  }
-  const filterGroups: FilterGroupProps[] = showingQueue
+  const opts = <T extends string>(values: readonly T[], label: (value: T) => string) =>
+    values.map((value) => ({ value, label: label(value) }));
+  const filterGroups: FilterGroup[] = showingQueue
     ? [
-        group("elig", "Funding", "Does the player have enough verified budget?", ELIGIBILITY_FILTERS, (v) => ELIGIBILITY_LABEL[v]),
-        group("verify", "Ships verification", "Is the player's project approval confirmed?", VERIFICATION_FILTERS, (v) => VERIFICATION_LABEL[v]),
-        group("type", "Order type", "What needs to be sourced or sent", SHOP_CATEGORIES, (v) => SHOP_CATEGORY_LABELS[v]),
-        group("region", "Shop region", "Storefront the item was bought from", SHOP_REGIONS, (v) => SHOP_REGION_LABELS[v]),
-        {
-          title: "Waiting",
-          hint: "Time since the order was placed",
-          chips: [
-            { label: "Any", href: filterHref({ wait: null }), on: filters.wait === null },
-            ...WAIT_FILTERS.map((w) => ({ label: `${w}+ days`, href: filterHref({ wait: w }), on: filters.wait === w })),
-          ],
-        },
-        group("flag", "Marked", "Orders that need extra care", FLAG_FILTERS, (v) => FLAG_LABEL[v]),
+        { key: "elig", title: "Funding", hint: "Does the player have enough verified budget?", options: opts(ELIGIBILITY_FILTERS, (v) => ELIGIBILITY_LABEL[v]) },
+        { key: "verify", title: "Ships verification", hint: "Is the player's project approval confirmed?", options: opts(VERIFICATION_FILTERS, (v) => VERIFICATION_LABEL[v]) },
+        { key: "type", title: "Order type", hint: "What needs to be sourced or sent", options: opts(SHOP_CATEGORIES, (v) => SHOP_CATEGORY_LABELS[v]) },
+        { key: "region", title: "Shop region", hint: "Storefront the item was bought from", options: opts(SHOP_REGIONS, (v) => SHOP_REGION_LABELS[v]) },
+        { key: "wait", title: "Waiting", hint: "Time since the order was placed", options: opts(WAIT_FILTERS, (w) => `${w}+ days`) },
+        { key: "flag", title: "Marked", hint: "Orders that need extra care", options: opts(FLAG_FILTERS, (v) => FLAG_LABEL[v]) },
         ...(claimers.length > 0
-          ? [group("by", "Fulfiller", "Who claimed the order", claimers.map((c) => c.slack), (v) => claimers.find((c) => c.slack === v)?.name ?? `@${v}`)]
+          ? [{ key: "by" as const, title: "Fulfiller", hint: "Who claimed the order", options: claimers.map((c) => ({ value: c.slack, label: c.name })) }]
           : []),
-        {
-          title: "Sort requests",
-          hint: "Choose which requests appear first",
-          chips: SORT_KEYS.map((k) => ({ label: SORT_LABEL[k], href: hrefFor({ sort: k }), on: k === sortKey })),
-        },
+        { key: "sort", title: "Sort requests", hint: "Choose which requests appear first", options: opts(SORT_KEYS, (k) => SORT_LABEL[k]) },
       ]
     : [];
+  const baseParams = new URLSearchParams();
+  if (active !== "pending") baseParams.set("status", active);
+  if (keepMine) baseParams.set("mine", "1");
+  if (query) baseParams.set("q", query);
+  // Replays the list's entrance whenever what is being shown changes.
+  const listKey = `${active}|${mineOnly}|${query}|${sortKey}|${pageIndex}|${filterParams(filters).join()}`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -592,28 +567,11 @@ export default async function FulfillmentPage({
                   </button>
                 </form>
                 {showingQueue && (
-                  <div className="fw-filters-shell">
-                    <details className="fw-filters">
-                      <summary className="fw-filter-toggle">
-                        <Icon glyph="settings" size={16} />
-                        <span>Filters</span>
-                        {activeFilters + Number(sortKey !== "newest") > 0 && (
-                          <span className="fw-filter-count">{activeFilters + Number(sortKey !== "newest")} active</span>
-                        )}
-                      </summary>
-                      <div className="fw-filter-body">
-                        <FilterChips groups={filterGroups} />
-                        {(activeFilters > 0 || sortKey !== "newest") && (
-                          <Link className="fw-filter-reset" href={hrefFor({ filters: EMPTY_FILTERS, sort: "newest" })} scroll={false}>
-                            Clear extra filters
-                          </Link>
-                        )}
-                      </div>
-                    </details>
-                  </div>
+                  <FilterBar groups={filterGroups} filters={filters} sort={sortKey} base={baseParams.toString()} />
                 )}
               </div>
             </div>
+            <div className="fw-list-results" key={listKey}>
             {orders.length === 0 ? (
               <EmptyState title={emptyTitle} icon="package" />
             ) : (
@@ -626,6 +584,7 @@ export default async function FulfillmentPage({
                 eligibility={eligibility}
               />
             )}
+            </div>
             {(hasNext || pageIndex > 0) && (
               <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                 <span className="hc-muted">Page {pageIndex + 1}</span>
@@ -637,7 +596,15 @@ export default async function FulfillmentPage({
             )}
           </section>
           <OrderPane flash={<Flash error={error?.slice(0, 300)} />}>
-            {pane ?? <EmptyState title="No request selected" icon="package" />}
+            {pane ? (
+              // Keyed by the filters, so changing them shows a skeleton while
+              // an order action's refresh keeps the pane on screen.
+              <Suspense key={listKey} fallback={<OrderPaneSkeleton />}>
+                {pane}
+              </Suspense>
+            ) : (
+              <EmptyState title="No request selected" icon="package" />
+            )}
           </OrderPane>
         </OrderNavProvider>
       )}
