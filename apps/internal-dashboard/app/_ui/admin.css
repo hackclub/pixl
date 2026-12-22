@@ -2190,7 +2190,7 @@ html[data-density="compact"] .hc-main {
   color: var(--secondary);
 }
 .fw-chip:hover { background: var(--surface-hover); }
-.fw-chip[aria-current="true"],
+.fw-chip[aria-pressed="true"],
 .fw-chip[aria-current="page"] { border-color: var(--primary); color: var(--text); background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .fw-chip:focus-visible,
 .fw-request-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -2251,7 +2251,7 @@ html[data-density="compact"] .hc-main {
 .fw-filter-group-title span { color: var(--muted); font-size: 12px; }
 .fw-filter-body .fw-chips { padding: 0; }
 .fw-filter-body .fw-chip { background: var(--surface); }
-.fw-filter-body .fw-chip[aria-current="true"] { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.fw-filter-body .fw-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .fw-filter-reset { width: fit-content; color: var(--secondary); font-size: 12px; text-decoration: underline; }
 .fw-filter-active {
   display: flex;
@@ -2583,6 +2583,79 @@ html[data-density="compact"] .hc-main {
   .fw-chip:active, .fw-request-row:hover .fw-thumb, .fw-step:hover .fw-step-dot,
   .fw-actions .hc-btn:hover, .fw-actions .hc-btn:active { transform: none; }
   .fw-request-row[data-pending="true"]::after { background: var(--hc-cyan); }
+}
+
+/* Filtering: chips pop and grow a tick, groups cascade in, pills spring into
+   the active row, results slide in, and a bar sweeps while the queue reloads. */
+button.fw-chip, button.fw-filter-reset, .fw-filter-pill { font: inherit; cursor: pointer; }
+button.fw-chip { display: inline-flex; align-items: center; font-size: 12px; }
+button.fw-filter-reset { border: 0; background: none; padding: 0; font-size: 12px; justify-self: start; }
+.fw-chip::before {
+  content: "\2713";
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  transform: scale(0);
+  transition: width 220ms var(--fw-spring), margin 220ms var(--fw-spring), transform 220ms var(--fw-spring);
+}
+.fw-chip[aria-pressed="true"]::before { width: 1em; margin-right: 4px; transform: scale(1); }
+.fw-filter-body .fw-chip:hover { transform: translateY(-1px); }
+.fw-filter-body .fw-chip:active { transform: scale(0.93); }
+.fw-filter-body .fw-chip[aria-pressed="true"] {
+  box-shadow: 0 0 12px -4px color-mix(in srgb, var(--primary) 80%, transparent);
+  animation: fw-chip-on 360ms var(--fw-spring);
+}
+@keyframes fw-chip-on { 40% { transform: scale(1.1); } }
+.fw-filters[open] .fw-filter-group {
+  animation: hc-rise 300ms var(--hc-out) backwards;
+  animation-delay: calc(var(--row, 0) * 30ms);
+}
+.fw-filter-count { animation: fw-bump 380ms var(--fw-spring); }
+@keyframes fw-bump { from { transform: scale(0.5); } }
+.fw-filter-active { flex-basis: 100%; justify-content: flex-end; gap: 6px; }
+.fw-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text);
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  animation: fw-pill-in 320ms var(--fw-spring) backwards;
+  transition: transform 180ms var(--fw-spring), background-color 140ms ease;
+}
+.fw-filter-pill:hover { background: color-mix(in srgb, var(--primary) 28%, transparent); transform: translateY(-1px); }
+.fw-filter-pill:active { transform: scale(0.92); }
+@keyframes fw-pill-in { from { opacity: 0; transform: scale(0.6) translateY(4px); } }
+.fw-list-results .fw-request-row {
+  animation: fw-slide-in 340ms var(--hc-out) backwards;
+  animation-delay: calc(min(var(--row, 0), 11) * 28ms);
+}
+.fw-list-results > :not(.fw-request-list) { animation: hc-pop 280ms var(--hc-out) backwards; }
+@keyframes fw-slide-in { from { opacity: 0; transform: translateX(-14px); } }
+.fw-list { position: relative; }
+.fw-list-results { transition: opacity 180ms ease; }
+.fw-list:has([data-filtering="true"]) .fw-list-results { opacity: 0.45; }
+.fw-list:has([data-filtering="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--primary), var(--hc-cyan), transparent);
+  animation: fw-shimmer 900ms ease-in-out infinite;
+}
+.fw-list-results { overflow-x: clip; }
+.fw-list-tools { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) {
+  .fw-chip::before, .fw-filter-body .fw-chip[aria-pressed="true"], .fw-filters[open] .fw-filter-group,
+  .fw-filter-count, .fw-filter-pill, .fw-list-results, .fw-list-results > *, .fw-list-results .fw-request-row,
+  .fw-list:has([data-filtering="true"])::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  .fw-filter-body .fw-chip:hover, .fw-filter-pill:hover { transform: none; }
 }
 
 .fw-detail { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
