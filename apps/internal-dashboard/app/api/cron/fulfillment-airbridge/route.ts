@@ -18,10 +18,17 @@ export async function GET(req: Request) {
   }
   try {
     const result = await refreshAirbridgeCache(60);
-    const ok = result.errors === 0;
-    await audit({ action: "cron.airbridge-fulfillment", result: ok ? "ok" : "error",
-      actorType: "service", actorId: "cron", meta: result }, req);
-    return NextResponse.json({ ok, ...result }, { status: ok ? 200 : 503 });
+    // A few records failing upstream (a timed-out batch, one malformed record)
+    // is normal and the cache keeps serving everything else, so that is a
+    // partial success: 200 plus a warning. Only a run where nothing succeeded
+    // is an error, and only that should page the scheduler.
+    const allFailed = result.checked > 0 && result.errors >= result.checked;
+    const partial = result.errors > 0 && !allFailed;
+    if (partial)
+      console.warn(`[cron:fulfillment-airbridge] partial refresh: ${result.errors}/${result.checked} records failed`);
+    await audit({ action: "cron.airbridge-fulfillment", result: allFailed ? "error" : "ok",
+      actorType: "service", actorId: "cron", meta: { ...result, partial } }, req);
+    return NextResponse.json({ ok: !allFailed, partial, ...result }, { status: allFailed ? 503 : 200 });
   } catch (e) {
     const error = (e as Error).message;
     await audit({ action: "cron.airbridge-fulfillment", result: "error",
