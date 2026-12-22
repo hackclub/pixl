@@ -12,7 +12,7 @@ import type { NpsRow } from "./npsMath";
 // approved_hours: projects have no approval timestamp, so those are as of now.
 export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
   const rows = await client`
-    SELECT r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
+    SELECT r.id, r.dismissed_at, r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
       u.display_name, u.slack_id,
       EXISTS (SELECT 1 FROM projects p WHERE p.user_id = r.user_id AND p.status = 'approved') AS has_approved,
       EXISTS (SELECT 1 FROM shop_orders o WHERE o.user_id = r.user_id AND o.status <> 'cancelled') AS has_order,
@@ -74,6 +74,8 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
       for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "number") ratings[k] = v;
     }
     return {
+      id: Number(r.id),
+      dismissed: r.dismissed_at != null,
       wave: String(r.wave),
       score: Number(r.score),
       reason: String(r.reason ?? ""),
@@ -98,6 +100,15 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
       tickets: num(r.tickets) ?? 0,
     };
   });
+}
+
+// Dismisses an answer (junk, obviously not meant) or brings it back. Returns
+// false when there is no such answer or it is already in that state.
+export async function setNpsDismissed(id: number, dismissed: boolean, by: string, client: typeof sql = sql): Promise<boolean> {
+  const rows = dismissed
+    ? await client`UPDATE nps_responses SET dismissed_at = now(), dismissed_by = ${by} WHERE id = ${id} AND dismissed_at IS NULL RETURNING id`
+    : await client`UPDATE nps_responses SET dismissed_at = NULL, dismissed_by = NULL WHERE id = ${id} AND dismissed_at IS NOT NULL RETURNING id`;
+  return rows.length > 0;
 }
 
 function num(v: unknown): number | null {

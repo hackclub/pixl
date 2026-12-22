@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import postgres from "postgres";
-import { listNpsRows } from "./nps";
+import { listNpsRows, setNpsDismissed } from "./nps";
 
 const url = process.env.PIXL_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -30,7 +30,7 @@ suite("NPS rows with experience facts", () => {
       create table tickets (msg_ts text primary key, opened_by_slack_id text, created_at timestamptz);
       create table nps_responses (id bigserial primary key, user_id uuid, wave text, score smallint,
         reason text not null default '', ratings jsonb not null default '{}', fix_text text not null default '',
-        created_at timestamptz);
+        created_at timestamptz, dismissed_at timestamptz, dismissed_by text);
 
       insert into users values ('${A}','UA','Ann','2026-10-01'), ('${B}','UB','Bo','2026-11-20');
       insert into helpers values ('UB');
@@ -72,6 +72,17 @@ suite("NPS rows with experience facts", () => {
     expect(a.tickets).toBe(1);
     expect(a.tenureDays).toBeCloseTo(61, 0);
     expect(a.isStaff).toBe(false);
+  });
+
+  test("dismissing flags an answer once, and restoring undoes it", async () => {
+    const id = (await listNpsRows(db)).find((r) => r.score === 4)!.id;
+    const flag = async () => (await listNpsRows(db)).find((r) => r.id === id)!.dismissed;
+    expect(await setNpsDismissed(id, true, "UOWNER", db)).toBe(true);
+    expect(await setNpsDismissed(id, true, "UOWNER", db)).toBe(false);
+    expect(await flag()).toBe(true);
+    expect(await setNpsDismissed(id, false, "UOWNER", db)).toBe(true);
+    expect(await flag()).toBe(false);
+    expect(await setNpsDismissed(999999, true, "UOWNER", db)).toBe(false);
   });
 
   test("a project banned after answering still counts", async () => {

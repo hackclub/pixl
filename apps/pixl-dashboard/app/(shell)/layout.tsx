@@ -7,6 +7,7 @@ import { GAME_URL } from "@/lib/urls";
 import { config, formatDate, submissionDeadline } from "@/app/_generated/config";
 import { DeadlineBanner } from "./deadline-banner";
 import { Gate } from "./gate";
+import { NpsReminder } from "./nps-reminder";
 import { PromoBanner } from "./promo-banner";
 import { ShellNav } from "./shell-nav";
 
@@ -28,10 +29,12 @@ export default async function ShellLayout({ children }: { children: React.ReactN
 
   if (!session) return <Gate next={await here()} />;
 
-  const [walletRes, events] = await Promise.all([
+  const [walletRes, events, nps] = await Promise.all([
     serverGet<Wallet>("/api/profile/wallet"),
     serverApi<EventsActive>("/api/events/active"),
+    serverApi<{ available?: boolean; answered?: boolean; wave?: string }>("/api/nps/status"),
   ]);
+  const npsWave = nps?.available && !nps.answered ? nps.wave : undefined;
   // The JWT still verifies locally but apps/server has revoked it (or banned
   // the player): treat it as signed out. Render the Gate right here instead of
   // bouncing through /api/auth/expired, which the emergency nginx block in front
@@ -48,10 +51,12 @@ export default async function ShellLayout({ children }: { children: React.ReactN
         pixels={wallet ? Math.round(wallet.pixels) : 0}
         re={wallet ? Math.round(wallet.re) : 0}
         communityRe={events ? Math.round(events.community_re) : 0}
+        npsPending={!!npsWave}
       />
       {/* Clears the fixed sidebar and top rail (a bottom dock under 900px). */}
       <div className="pt-[54px] pl-(--sidebar) max-[900px]:pb-[64px] max-[900px]:pl-0">
         <div className="px-[20px]">
+          {npsWave ? <NpsReminder wave={npsWave} /> : null}
           <DeadlineBanner deadline={config.submissionDeadline} label={formatDate(submissionDeadline)} />
           <PromoBanner />
         </div>

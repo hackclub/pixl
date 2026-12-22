@@ -9,6 +9,9 @@ export const NPS_AREAS = [
 ] as const;
 
 export interface NpsRow {
+  id: number;
+  /** An owner threw this answer out: it counts towards no number. */
+  dismissed: boolean;
   wave: string;
   score: number;
   reason: string;
