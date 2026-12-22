@@ -9,6 +9,11 @@ export const NPS_AREAS = [
 ] as const;
 
 export interface NpsRow {
+  id: number;
+  /** An owner threw this answer out: it counts towards no number. */
+  dismissed: boolean;
+  /** False until the dismissal columns exist in the database. */
+  canDismiss?: boolean;
   wave: string;
   score: number;
   reason: string;

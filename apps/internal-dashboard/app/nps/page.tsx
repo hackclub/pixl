@@ -16,14 +16,15 @@ import {
   scoreDistribution,
   waveTrend,
 } from "@/lib/npsMath";
-import { Badge, Card, CardHeader, EmptyState, LinkTabs, Muted, PageHeader, Stat, StatGrid, Table, formatDate } from "@/app/_ui/ui";
+import { ActionButton, Badge, Card, CardHeader, EmptyState, LinkTabs, Muted, PageHeader, Stat, StatGrid, Table, formatDate } from "@/app/_ui/ui";
 import { BandBars, RatingBars, ScoreColumns, ShareBar, TrendBars } from "./NpsCharts";
+import { toggleNpsDismissed } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "NPS" };
 
-const COMMENTS_SHOWN = 100;
+const ANSWERS_SHOWN = 500;
 
 const signed = (n: number | null) => (n === null ? "-" : n > 0 ? `+${n}` : String(n));
 
@@ -41,11 +42,15 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
 
   const waves = [...new Set(all.map((r) => r.wave))].sort().reverse();
   const active = isWave(wave) && waves.includes(wave) ? wave : "all";
-  const rows = active === "all" ? all : all.filter((r) => r.wave === active);
+  const inWave = active === "all" ? all : all.filter((r) => r.wave === active);
+  // Dismissed answers stay listed at the bottom but count towards nothing.
+  const counted = all.filter((r) => !r.dismissed);
+  const rows = inWave.filter((r) => !r.dismissed);
+  const dismissed = inWave.length - rows.length;
 
   const tabs = [
-    { key: "all", href: "/nps", label: "All time", count: all.length },
-    ...waves.map((w) => ({ key: w, href: `/nps?wave=${w}`, label: w, count: all.filter((r) => r.wave === w).length })),
+    { key: "all", href: "/nps", label: "All time", count: counted.length },
+    ...waves.map((w) => ({ key: w, href: `/nps?wave=${w}`, label: w, count: counted.filter((r) => r.wave === w).length })),
   ];
 
   const header = (
@@ -70,10 +75,10 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
 
   const score = npsScore(rows);
   const shares = bucketShares(rows);
-  const trend = waveTrend(all);
+  const trend = waveTrend(counted);
   const segments = npsBySegment(rows);
   const ratings = averageRatings(rows);
-  const comments = rows.filter((r) => r.reason || r.fixText).slice(0, COMMENTS_SHOWN);
+  const answers = inWave.slice(0, ANSWERS_SHOWN);
   const mean = rows.length ? (rows.reduce((s, r) => s + r.score, 0) / rows.length).toFixed(1) : "-";
   const profiles = bucketProfiles(rows);
   const bands = BAND_GROUPS.map((g) => ({ ...g, results: npsByBand(rows, g) }));
@@ -93,7 +98,7 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
 
       <StatGrid>
         <Stat label="NPS" value={signed(score)} icon="rep" tone={tone} hint="Happy players minus unhappy ones. Goes from -100 to +100." />
-        <Stat label="Answers" value={rows.length} icon="message" />
+        <Stat label="Answers" value={rows.length} icon="message" hint={dismissed ? `${dismissed} dismissed, not counted` : undefined} />
         <Stat label="Average score" value={mean} icon="pie-chart" hint="Out of 10" />
         <Stat label="Happy players" value={`${shares.pct.promoters}%`} tone="success" hint={`${shares.promoters} answer${shares.promoters === 1 ? "" : "s"}`} />
         <Stat label="Unhappy players" value={`${shares.pct.detractors}%`} tone="danger" hint={`${shares.detractors} answer${shares.detractors === 1 ? "" : "s"}`} />
@@ -204,20 +209,31 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
       )}
 
       <Card>
-        <CardHeader title="What people said" />
-        {comments.length === 0 ? (
-          <EmptyState title="No written answers yet" icon="message" />
+        <CardHeader title="Every answer" />
+        <p className="hc-caption mb-4 text-xs">Dismiss a junk answer to take it out of every number on this page. You can restore it any time.</p>
+        {answers.length === 0 ? (
+          <EmptyState title="No answers yet" icon="message" />
         ) : (
           <ul className="m-0 flex list-none flex-col gap-4 p-0">
-            {comments.map((r, i) => {
+            {answers.map((r) => {
               const b = npsBucket(r.score);
               return (
-                <li key={`${r.createdAt}-${i}`} className="flex flex-col gap-1 border-b border-[var(--border-strong)] pb-4 last:border-b-0 last:pb-0">
+                <li key={r.id} className="flex flex-col gap-1 border-b border-[var(--border-strong)] pb-4 last:border-b-0 last:pb-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={b === "promoter" ? "success" : b === "passive" ? "yellow" : "danger"}>{r.score} / 10</Badge>
                     <span className="font-bold">{r.name ?? "Unknown player"}</span>
                     {r.slackId && <Muted className="hc-mono text-xs">{r.slackId}</Muted>}
                     <Muted className="text-xs">{formatDate(r.createdAt)}</Muted>
+                    {r.dismissed && <Badge outline>dismissed</Badge>}
+                    {r.canDismiss && (
+                      <form action={toggleNpsDismissed} className="ml-auto">
+                        <input type="hidden" name="id" value={r.id} />
+                        <input type="hidden" name="dismiss" value={r.dismissed ? "0" : "1"} />
+                        <ActionButton variant="outline" size="sm">
+                          {r.dismissed ? "Restore" : "Dismiss"}
+                        </ActionButton>
+                      </form>
+                    )}
                   </div>
                   {r.reason && <p className="m-0 break-words whitespace-pre-wrap">{r.reason}</p>}
                   {r.fixText && (

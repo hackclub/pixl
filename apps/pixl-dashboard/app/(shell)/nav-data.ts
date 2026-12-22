@@ -50,6 +50,9 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/** Added to the top of the PLAY group only while the player has not answered the survey. */
+export const NPS_LINK: NavLink = link("nps", "FEEDBACK");
+
 /** What the mobile dock shows without opening the MORE sheet. */
 export const MOBILE_PRIMARY = ["dashboard", "projects", "shop", "account"];
 
@@ -66,6 +69,7 @@ export const ICONS: Record<string, readonly Rect[]> = {
   // Three people waiting in line, distinct from the referrals icon.
   queue: [[2, 2, 2, 2], [7, 2, 2, 2], [12, 2, 2, 2], [1, 5, 3, 5], [6, 5, 3, 5], [11, 5, 3, 5]],
   report: [[3, 2, 2, 12], [5, 3, 8, 6]],
+  nps: [[2, 2, 12, 2], [2, 4, 2, 6], [12, 4, 2, 6], [2, 10, 12, 2], [4, 12, 3, 2], [5, 6, 2, 2], [9, 6, 2, 2]],
   account: [[5, 2, 6, 5], [3, 9, 10, 5]],
   trials: [[2, 3, 12, 2], [2, 11, 12, 2], [2, 3, 2, 10], [12, 3, 2, 10], [7, 5, 2, 1], [7, 7, 2, 1], [7, 9, 2, 1]],
   explore: [[5, 2, 6, 2], [3, 4, 2, 6], [11, 4, 2, 6], [5, 10, 6, 2], [11, 11, 2, 2], [13, 13, 2, 2]],

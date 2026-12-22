@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { clearPlayerLocalState } from "@/lib/local-state";
 import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
-import { ICONS, MOBILE_PRIMARY, MORE_ICON, NAV_GROUPS } from "./nav-data";
+import { ICONS, MOBILE_PRIMARY, MORE_ICON, NAV_GROUPS, NPS_LINK } from "./nav-data";
 
 // Below 900px the sidebar becomes a bottom dock: secondary links hide there
 // and open from the MORE sheet instead.
@@ -49,12 +49,15 @@ export function ShellNav({
   pixels,
   re,
   communityRe,
+  npsPending,
 }: {
   game: string;
   displayName: string;
   pixels: number;
   re: number;
   communityRe: number;
+  /** This month's feedback survey is open to the player and unanswered. */
+  npsPending: boolean;
 }) {
   const pathname = usePathname();
   // Leaderboard lives under /explore but has its own nav entry.
@@ -65,7 +68,11 @@ export function ShellNav({
   useDismiss(sheetOpen, "[data-shell-sidebar]", () => setSheetOpen(false));
 
 
-  const overflow = NAV_GROUPS.flatMap((g) => g.items.filter((i) => !MOBILE_PRIMARY.includes(i.slug)));
+  // The feedback link only exists while an answer is still missing.
+  const groups = npsPending
+    ? NAV_GROUPS.map((g) => (g.label === "PLAY" ? { ...g, items: [NPS_LINK, ...g.items] } : g))
+    : NAV_GROUPS;
+  const overflow = groups.flatMap((g) => g.items.filter((i) => !MOBILE_PRIMARY.includes(i.slug)));
 
   function navLink(slug: string, label: string, href: string, secondary: boolean) {
     return (
@@ -77,6 +84,9 @@ export function ShellNav({
       >
         <PixelIcon rects={ICONS[slug] ?? []} className={navIconClass} />
         <span>{label}</span>
+        {slug === NPS_LINK.slug ? (
+          <span aria-hidden="true" className="ml-auto size-[10px] animate-pulse border-2 border-stroke bg-bad" />
+        ) : null}
       </Link>
     );
   }
@@ -108,7 +118,7 @@ export function ShellNav({
             "max-[900px]:flex-row max-[900px]:justify-around max-[900px]:gap-[2px] max-[900px]:overflow-visible",
           )}
         >
-          {NAV_GROUPS.map((group) => (
+          {groups.map((group) => (
             <div className="flex flex-col gap-[2px] max-[900px]:contents" key={group.label}>
               <div
                 className={cn(
