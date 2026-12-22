@@ -2251,7 +2251,7 @@ html[data-density="compact"] .hc-main {
 .fw-filter-group-title span { color: var(--muted); font-size: 12px; }
 .fw-filter-body .fw-chips { padding: 0; }
 .fw-filter-body .fw-chip { background: var(--surface); }
-.fw-filter-body .fw-chip[aria-current="page"] { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.fw-filter-body .fw-chip[aria-current="true"] { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .fw-filter-reset { width: fit-content; color: var(--secondary); font-size: 12px; text-decoration: underline; }
 .fw-filter-active {
   display: flex;

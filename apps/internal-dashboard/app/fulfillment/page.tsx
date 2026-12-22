@@ -13,7 +13,7 @@ import {
 } from "@/lib/db";
 import { canOpenFulfillmentTab, canSeeBuyerDetails } from "@/lib/fulfillmentAccess";
 import { evaluateOrders } from "@/lib/eligibility/evidence";
-import type { EligibilityResult, EligibilityStatus } from "@/lib/eligibility/engine";
+import type { EligibilityResult } from "@/lib/eligibility/engine";
 import {
   ELIGIBILITY_FILTERS,
   ELIGIBILITY_LABEL,
@@ -21,17 +21,30 @@ import {
   SORT_LABEL,
   VERIFICATION_FILTERS,
   VERIFICATION_LABEL,
-  parseEligibilityFilter,
   parseSort,
-  parseVerificationFilter,
   sortKeyValue,
   type SortKey,
 } from "@/lib/eligibility/format";
-import type { VerificationLabel } from "@/lib/eligibility/engine";
 import { shipsProvider } from "@/lib/eligibility/ships";
 import { ShipsSyncBar } from "./Funding";
 import { getCachedEligibility, orderFingerprint, setCachedEligibility, takeFreshEligibility } from "@/lib/eligibilityListCache";
 import { lastUpdated } from "@/lib/fulfillmentView";
+import {
+  EMPTY_FILTERS,
+  FLAG_FILTERS,
+  FLAG_LABEL,
+  WAIT_FILTERS,
+  activeFilterCount,
+  filterParams,
+  parseFilters,
+  toggle,
+  type FilterSearchParams,
+  type FulfillmentFilters,
+} from "@/lib/fulfillmentFilters";
+import { listOrderClaimers } from "@/lib/shopOrderSearch";
+import { SHOP_CATEGORIES, SHOP_CATEGORY_LABELS } from "@/lib/shopCategories";
+import { SHOP_REGIONS, SHOP_REGION_LABELS } from "@/lib/shopRegions";
+import { FilterChips, type FilterGroupProps } from "./FilterChips";
 import { addFulfillerAction, removeFulfillerAction } from "@/app/actions";
 import { config } from "@/app/_generated/config";
 import {
@@ -175,17 +188,16 @@ async function FulfillerManager() {
 export default async function FulfillmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; mine?: string; q?: string; order?: string; elig?: string; verify?: string; sort?: string; page?: string; error?: string }>;
+  searchParams: Promise<FilterSearchParams & { status?: string; mine?: string; q?: string; order?: string; sort?: string; page?: string; error?: string }>;
 }) {
   const access = await requirePage("fulfiller");
   const me = access.session.slackId;
-  const { status, mine, q, order: orderParam, elig, verify, sort, page, error } = await searchParams;
+  const sp = await searchParams;
+  const { status, mine, q, order: orderParam, sort, page, error } = sp;
   const pageNumber = Number(page ?? 1);
   const pageIndex = Number.isSafeInteger(pageNumber) && pageNumber > 0
     ? Math.min(pageNumber - 1, 10000) : 0;
   const pageSize = 200;
-  const eligFilter = parseEligibilityFilter(elig);
-  const verifyFilter = parseVerificationFilter(verify);
   const sortKey = parseSort(sort);
   const active: TabKey = normalizeTab(status);
   if (!canOpenFulfillmentTab(active, access)) redirect("/fulfillment");
@@ -195,6 +207,9 @@ export default async function FulfillmentPage({
   const showingLeaderboard = active === "leaderboard";
   const showingQueue = !showingFulfillers && !showingLeaderboard;
   const mineOnly = keepMine && showingQueue;
+  const parsed = parseFilters(sp);
+  // My queue is already one fulfiller's orders.
+  const filters: FulfillmentFilters = mineOnly ? { ...parsed, by: [] } : parsed;
 
   // "My queue" is a fixed cross-stage view, not a filter on the selected tab:
   // every order this fulfiller has claimed that isn't done yet. Filtering the
@@ -202,7 +217,7 @@ export default async function FulfillmentPage({
   // move to their own stage.
   // The order list, the ships snapshot and the status counts are independent;
   // fetch them together instead of one after another.
-  const [loaded, shipsView, counts] = await Promise.all([
+  const [loaded, shipsView, counts, claimers] = await Promise.all([
     !showingQueue
       ? Promise.resolve([] as ShopOrderRow[])
       : listShopOrders(
@@ -217,6 +232,7 @@ export default async function FulfillmentPage({
                   ? { stages: FULFILLED_STAGES }
                   : {}),
             search: query,
+            filters,
             offset: pageIndex * pageSize,
             viewerSlack: me,
             allowPrivateNames: access.isOwner,
@@ -224,6 +240,12 @@ export default async function FulfillmentPage({
         ),
     showingQueue ? shipsProvider().get() : Promise.resolve(null),
     showingQueue ? shopOrderStatusCounts() : Promise.resolve(null),
+    showingQueue && !mineOnly
+      ? listOrderClaimers().catch((e) => {
+          console.error("listOrderClaimers", (e as Error).message);
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
   const hasNext = loaded.length > pageSize;
   if (hasNext) loaded.pop();
@@ -256,10 +278,13 @@ export default async function FulfillmentPage({
       }
     }
   }
-  const searched = loaded;
-  const filtered = searched
-    .filter((o) => !eligFilter || (eligibility.get(Number(o.id))?.status ?? "unverified") === eligFilter)
-    .filter((o) => !verifyFilter || eligibility.get(Number(o.id))?.verification === verifyFilter);
+  const filtered = loaded
+    .filter((o) => !filters.elig.length || filters.elig.includes(eligibility.get(Number(o.id))?.status ?? "unverified"))
+    .filter((o) => {
+      if (!filters.verify.length) return true;
+      const label = eligibility.get(Number(o.id))?.verification;
+      return label !== undefined && filters.verify.includes(label);
+    });
   const orders =
     sortKey === "newest"
       ? filtered
@@ -324,8 +349,7 @@ export default async function FulfillmentPage({
     mine?: boolean;
     q?: string;
     order?: number;
-    elig?: EligibilityStatus | null;
-    verify?: VerificationLabel | null;
+    filters?: FulfillmentFilters;
     sort?: SortKey;
     page?: number;
   }) => {
@@ -335,10 +359,7 @@ export default async function FulfillmentPage({
     if (next.mine ?? keepMine) params.set("mine", "1");
     const qv = next.q ?? query;
     if (qv) params.set("q", qv);
-    const ev = next.elig === undefined ? eligFilter : next.elig;
-    if (ev) params.set("elig", ev);
-    const vv = next.verify === undefined ? verifyFilter : next.verify;
-    if (vv) params.set("verify", vv);
+    for (const [key, value] of filterParams(next.filters ?? filters)) params.set(key, value);
     const sv = next.sort ?? sortKey;
     if (sv !== "newest") params.set("sort", sv);
     if (next.order !== undefined) params.set("order", String(next.order));
@@ -348,23 +369,71 @@ export default async function FulfillmentPage({
     return qs ? `/fulfillment?${qs}` : "/fulfillment";
   };
 
+  const activeFilters = activeFilterCount(filters);
   const emptyTitle = query
     ? `No requests match "${query}"`
-    : verifyFilter
-      ? `No "${VERIFICATION_LABEL[verifyFilter].toLowerCase()}" orders in this view`
-    : eligFilter
-      ? `No ${ELIGIBILITY_LABEL[eligFilter].toLowerCase()} orders in this view`
+    : activeFilters > 0
+      ? "No orders match these filters in this view"
       : mineOnly
-      ? "Nothing in your queue"
-      : active === "pending"
-        ? "No orders waiting to be claimed"
-        : active === "claimed"
-          ? "Nothing claimed right now"
-          : active === "fulfilled"
-            ? "No fulfilled orders yet"
-            : active === "flagged"
-              ? "Nothing over budget right now"
-              : "Nothing here yet";
+        ? "Nothing in your queue"
+        : active === "pending"
+          ? "No orders waiting to be claimed"
+          : active === "claimed"
+            ? "Nothing claimed right now"
+            : active === "fulfilled"
+              ? "No fulfilled orders yet"
+              : active === "flagged"
+                ? "Nothing over budget right now"
+                : "Nothing here yet";
+
+  const filterHref = (next: Partial<FulfillmentFilters>) => hrefFor({ filters: { ...filters, ...next } });
+  // Multi-select group: each chip toggles its own value, "All" clears the group.
+  function group<K extends "elig" | "verify" | "type" | "region" | "flag" | "by">(
+    key: K,
+    title: string,
+    hint: string,
+    options: readonly FulfillmentFilters[K][number][],
+    label: (value: FulfillmentFilters[K][number]) => string,
+  ): FilterGroupProps {
+    const selected = filters[key] as FulfillmentFilters[K][number][];
+    return {
+      title,
+      hint,
+      chips: [
+        { label: "All", href: filterHref({ [key]: [] }), on: selected.length === 0 },
+        ...options.map((value) => ({
+          label: label(value),
+          href: filterHref({ [key]: toggle<FulfillmentFilters[K][number]>(selected, value) }),
+          on: selected.includes(value),
+        })),
+      ],
+    };
+  }
+  const filterGroups: FilterGroupProps[] = showingQueue
+    ? [
+        group("elig", "Funding", "Does the player have enough verified budget?", ELIGIBILITY_FILTERS, (v) => ELIGIBILITY_LABEL[v]),
+        group("verify", "Ships verification", "Is the player's project approval confirmed?", VERIFICATION_FILTERS, (v) => VERIFICATION_LABEL[v]),
+        group("type", "Order type", "What needs to be sourced or sent", SHOP_CATEGORIES, (v) => SHOP_CATEGORY_LABELS[v]),
+        group("region", "Shop region", "Storefront the item was bought from", SHOP_REGIONS, (v) => SHOP_REGION_LABELS[v]),
+        {
+          title: "Waiting",
+          hint: "Time since the order was placed",
+          chips: [
+            { label: "Any", href: filterHref({ wait: null }), on: filters.wait === null },
+            ...WAIT_FILTERS.map((w) => ({ label: `${w}+ days`, href: filterHref({ wait: w }), on: filters.wait === w })),
+          ],
+        },
+        group("flag", "Marked", "Orders that need extra care", FLAG_FILTERS, (v) => FLAG_LABEL[v]),
+        ...(claimers.length > 0
+          ? [group("by", "Fulfiller", "Who claimed the order", claimers.map((c) => c.slack), (v) => claimers.find((c) => c.slack === v)?.name ?? `@${v}`)]
+          : []),
+        {
+          title: "Sort requests",
+          hint: "Choose which requests appear first",
+          chips: SORT_KEYS.map((k) => ({ label: SORT_LABEL[k], href: hrefFor({ sort: k }), on: k === sortKey })),
+        },
+      ]
+    : [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -461,7 +530,7 @@ export default async function FulfillmentPage({
               <p className="hc-caption text-xs">All {counts.all.toLocaleString()} orders, not just this page or filter.</p>
             </div>
             <Link
-              href={hrefFor({ status: "flagged", q: "", elig: null, verify: null, sort: "newest" })}
+              href={hrefFor({ status: "flagged", q: "", filters: EMPTY_FILTERS, sort: "newest" })}
               className="fw-pipeline-flags"
             >
               Flagged <strong>{counts.flagged.toLocaleString()}</strong>
@@ -471,7 +540,7 @@ export default async function FulfillmentPage({
             {pipelineStages.map((stage) => (
               <Link
                 key={stage.key}
-                href={hrefFor({ status: stage.key, q: "", elig: null, verify: null, sort: "newest" })}
+                href={hrefFor({ status: stage.key, q: "", filters: EMPTY_FILTERS, sort: "newest" })}
                 className="fw-pipeline-stage"
                 data-stage={stage.key}
                 aria-current={active === stage.key ? "page" : undefined}
@@ -513,9 +582,10 @@ export default async function FulfillmentPage({
                 <form action="/fulfillment" method="get" role="search" className="fw-search">
                   {active !== "pending" && <input type="hidden" name="status" value={active} />}
                   {mineOnly && <input type="hidden" name="mine" value="1" />}
-                  {eligFilter && <input type="hidden" name="elig" value={eligFilter} />}
-                  {verifyFilter && <input type="hidden" name="verify" value={verifyFilter} />}
-                  {sortKey !== "newest" && <input type="hidden" name="sort" value={sortKey} />}
+                    {filterParams(filters).map(([name, value]) => (
+                    <input key={name} type="hidden" name={name} value={value} />
+                  ))}
+                {sortKey !== "newest" && <input type="hidden" name="sort" value={sortKey} />}
                   <Input name="q" type="search" defaultValue={query} maxLength={100} placeholder="Search requests..." aria-label="Search requests" />
                   <button type="submit" className={buttonClass("outline", "sm")} aria-label="Search requests" title="Search requests">
                     <Icon glyph="search" size={17} />
@@ -527,75 +597,14 @@ export default async function FulfillmentPage({
                       <summary className="fw-filter-toggle">
                         <Icon glyph="settings" size={16} />
                         <span>Filters</span>
-                        {(Number(Boolean(eligFilter)) + Number(Boolean(verifyFilter)) + Number(sortKey !== "newest")) > 0 && (
-                          <span className="fw-filter-count">
-                            {Number(Boolean(eligFilter)) + Number(Boolean(verifyFilter)) + Number(sortKey !== "newest")} active
-                          </span>
+                        {activeFilters + Number(sortKey !== "newest") > 0 && (
+                          <span className="fw-filter-count">{activeFilters + Number(sortKey !== "newest")} active</span>
                         )}
                       </summary>
                       <div className="fw-filter-body">
-                        <div className="fw-filter-group">
-                          <div className="fw-filter-group-title">
-                            <strong>Funding</strong>
-                            <span>Does the player have enough verified budget?</span>
-                          </div>
-                          <nav className="fw-chips" aria-label="Filter by funding">
-                            <Link href={hrefFor({ elig: null, order: undefined })} className="fw-chip" aria-current={eligFilter ? undefined : "page"}>
-                              All
-                            </Link>
-                            {ELIGIBILITY_FILTERS.map((f) => (
-                              <Link
-                                key={f}
-                                href={hrefFor({ elig: f, order: undefined })}
-                                className="fw-chip"
-                                aria-current={f === eligFilter ? "page" : undefined}
-                              >
-                                {ELIGIBILITY_LABEL[f]}
-                              </Link>
-                            ))}
-                          </nav>
-                        </div>
-                        <div className="fw-filter-group">
-                          <div className="fw-filter-group-title">
-                            <strong>Ships verification</strong>
-                            <span>Is the player's project approval confirmed?</span>
-                          </div>
-                          <nav className="fw-chips" aria-label="Filter by verification">
-                            <Link href={hrefFor({ verify: null, order: undefined })} className="fw-chip" aria-current={verifyFilter ? undefined : "page"}>
-                              All
-                            </Link>
-                            {VERIFICATION_FILTERS.map((f) => (
-                              <Link
-                                key={f}
-                                href={hrefFor({ verify: f, order: undefined })}
-                                className="fw-chip"
-                                aria-current={f === verifyFilter ? "page" : undefined}
-                              >
-                                {VERIFICATION_LABEL[f]}
-                              </Link>
-                            ))}
-                          </nav>
-                        </div>
-                        <div className="fw-filter-group">
-                          <div className="fw-filter-group-title">
-                            <strong>Sort requests</strong>
-                            <span>Choose which requests appear first</span>
-                          </div>
-                          <nav className="fw-chips" aria-label="Sort">
-                            {SORT_KEYS.map((k) => (
-                              <Link
-                                key={k}
-                                href={hrefFor({ sort: k, order: undefined })}
-                                className="fw-chip"
-                                aria-current={k === sortKey ? "page" : undefined}
-                              >
-                                {SORT_LABEL[k]}
-                              </Link>
-                            ))}
-                          </nav>
-                        </div>
-                        {(eligFilter || verifyFilter || sortKey !== "newest") && (
-                          <Link className="fw-filter-reset" href={hrefFor({ elig: null, verify: null, sort: "newest", order: undefined })}>
+                        <FilterChips groups={filterGroups} />
+                        {(activeFilters > 0 || sortKey !== "newest") && (
+                          <Link className="fw-filter-reset" href={hrefFor({ filters: EMPTY_FILTERS, sort: "newest" })} scroll={false}>
                             Clear extra filters
                           </Link>
                         )}

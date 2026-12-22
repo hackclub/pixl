@@ -24,6 +24,7 @@ export { db } from "./pgCompat";
 import { db, sql } from "./pgCompat";
 import { PUBLIC_USER_COLUMNS, publicOwnerLabel } from "./publicLabels";
 import { searchShopOrders, type OrderSearchOptions } from "./shopOrderSearch";
+import { hasDbFilters } from "./fulfillmentFilters";
 
 export interface UserRow {
   id: string;
@@ -2923,9 +2924,9 @@ export async function listShopOrders(
   opts: OrderSearchOptions & { search?: string } = {},
 ): Promise<ShopOrderRow[]> {
   let rows: ShopOrderRow[];
-  if (opts.search?.trim()) {
+  if (opts.search?.trim() || (opts.filters && hasDbFilters(opts.filters))) {
     try {
-      rows = [...await searchShopOrders(status, opts.search, limit, opts)] as ShopOrderRow[];
+      rows = [...await searchShopOrders(status, opts.search ?? "", limit, opts)] as ShopOrderRow[];
     } catch (e) {
       console.error("searchShopOrders", e);
       return [];
