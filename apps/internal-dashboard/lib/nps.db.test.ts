@@ -85,6 +85,16 @@ suite("NPS rows with experience facts", () => {
     expect(await setNpsDismissed(999999, true, "UOWNER", db)).toBe(false);
   });
 
+  test("the page still reads before the dismissal columns exist", async () => {
+    await db.unsafe("alter table nps_responses rename column dismissed_at to later");
+    try {
+      const rows = await listNpsRows(db);
+      expect(rows.every((r) => !r.dismissed && !r.canDismiss)).toBe(true);
+    } finally {
+      await db.unsafe("alter table nps_responses rename column later to dismissed_at");
+    }
+  });
+
   test("a project banned after answering still counts", async () => {
     const rows = await listNpsRows(db);
     const b = rows.find((r) => r.score === 10)!;

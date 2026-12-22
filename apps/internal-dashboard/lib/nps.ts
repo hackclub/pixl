@@ -12,7 +12,8 @@ import type { NpsRow } from "./npsMath";
 // approved_hours: projects have no approval timestamp, so those are as of now.
 export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
   const rows = await client`
-    SELECT r.id, r.dismissed_at, r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
+    -- Read through to_jsonb so the page still loads before migration 0254 is applied.
+    SELECT r.id, to_jsonb(r)->>'dismissed_at' AS dismissed_at, jsonb_exists(to_jsonb(r), 'dismissed_at') AS can_dismiss, r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
       u.display_name, u.slack_id,
       EXISTS (SELECT 1 FROM projects p WHERE p.user_id = r.user_id AND p.status = 'approved') AS has_approved,
       EXISTS (SELECT 1 FROM shop_orders o WHERE o.user_id = r.user_id AND o.status <> 'cancelled') AS has_order,
@@ -76,6 +77,7 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
     return {
       id: Number(r.id),
       dismissed: r.dismissed_at != null,
+      canDismiss: r.can_dismiss === true,
       wave: String(r.wave),
       score: Number(r.score),
       reason: String(r.reason ?? ""),

@@ -225,13 +225,15 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
                     {r.slackId && <Muted className="hc-mono text-xs">{r.slackId}</Muted>}
                     <Muted className="text-xs">{formatDate(r.createdAt)}</Muted>
                     {r.dismissed && <Badge outline>dismissed</Badge>}
-                    <form action={toggleNpsDismissed} className="ml-auto">
-                      <input type="hidden" name="id" value={r.id} />
-                      <input type="hidden" name="dismiss" value={r.dismissed ? "0" : "1"} />
-                      <ActionButton variant="outline" size="sm">
-                        {r.dismissed ? "Restore" : "Dismiss"}
-                      </ActionButton>
-                    </form>
+                    {r.canDismiss && (
+                      <form action={toggleNpsDismissed} className="ml-auto">
+                        <input type="hidden" name="id" value={r.id} />
+                        <input type="hidden" name="dismiss" value={r.dismissed ? "0" : "1"} />
+                        <ActionButton variant="outline" size="sm">
+                          {r.dismissed ? "Restore" : "Dismiss"}
+                        </ActionButton>
+                      </form>
+                    )}
                   </div>
                   {r.reason && <p className="m-0 break-words whitespace-pre-wrap">{r.reason}</p>}
                   {r.fixText && (
