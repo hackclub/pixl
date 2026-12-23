@@ -6,7 +6,7 @@ import { serverApi, serverGet } from "@/lib/server-api";
 import { getSession } from "@/lib/session";
 import { sessionRejected } from "@/lib/session-expiry";
 import { GAME_URL } from "@/lib/urls";
-import { config, formatDate, submissionDeadline } from "@/app/_generated/config";
+import { config, formatDate, shopClosingDate, submissionDeadline } from "@/app/_generated/config";
 import { DeadlineBanner } from "./deadline-banner";
 import { Gate } from "./gate";
 import { NpsReminder } from "./nps-reminder";
@@ -62,7 +62,12 @@ export default async function ShellLayout({ children }: { children: React.ReactN
       <div className="pt-[54px] pl-(--sidebar) max-[900px]:pb-[64px] max-[900px]:pl-0">
         <div className="px-[20px]">
           {npsWave ? <NpsReminder wave={npsWave} /> : null}
-          <DeadlineBanner deadline={config.submissionDeadline} label={formatDate(submissionDeadline)} />
+          <DeadlineBanner
+            deadline={config.submissionDeadline}
+            label={formatDate(submissionDeadline)}
+            shopCloses={config.shopClosingDate}
+            shopLabel={`${formatDate(shopClosingDate)} at 15:00 UTC`}
+          />
           <PromoBanner />
         </div>
         <main className={wrap}>{children}</main>

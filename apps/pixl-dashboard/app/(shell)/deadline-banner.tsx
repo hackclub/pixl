@@ -6,7 +6,17 @@ import { timeLeft } from "./projects/countdown";
 // Big countdown shown on every signed-in page, so nobody misses that
 // submissions are about to close. `deadline` is an ISO string so it can cross
 // the server/client boundary.
-export function DeadlineBanner({ deadline, label }: { deadline: string; label: string }) {
+export function DeadlineBanner({
+  deadline,
+  label,
+  shopCloses,
+  shopLabel,
+}: {
+  deadline: string;
+  label: string;
+  shopCloses: string;
+  shopLabel: string;
+}) {
   const end = new Date(deadline);
   // null until mounted: the server and first client render agree, then it ticks.
   const [now, setNow] = useState<Date | null>(null);
@@ -26,7 +36,8 @@ export function DeadlineBanner({ deadline, label }: { deadline: string; label: s
         role="alert"
         className="mx-auto mt-[14px] max-w-[1120px] border-2 border-stroke bg-[color-mix(in_srgb,var(--bad)_18%,var(--panel))] px-[20px] py-[14px] text-[16px]"
       >
-        <strong>Submissions closed.</strong> The deadline was {label}.
+        <strong>Submissions closed.</strong>{" "}
+        {now < new Date(shopCloses) ? `The shop closes ${shopLabel}.` : "The shop is closed."}
       </div>
     );
   }

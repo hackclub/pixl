@@ -6,6 +6,7 @@ export const config = {
   "launchDate": "2026-08-18T11:00:00Z",
   "hackatimeCutoff": "2026-01-01T00:00:00Z",
   "submissionDeadline": "2026-11-20T23:59:59Z",
+  "shopClosingDate": "2026-12-26T15:00:00Z",
   "urls": {
     "site": "https://pixl.hackclub.com",
     "play": "https://play.pixl.hackclub.com",
@@ -167,6 +168,9 @@ export const hackatimeCutoff = new Date(config.hackatimeCutoff);
 
 /** Last moment players can submit projects for review. */
 export const submissionDeadline = new Date(config.submissionDeadline);
+
+/** The moment the shop closes for good; unspent pixels are gone after this. */
+export const shopClosingDate = new Date(config.shopClosingDate);
 
 /** Seconds since epoch - the shape Hackatime's API wants. */
 export const hackatimeCutoffUnix = Math.floor(hackatimeCutoff.getTime() / 1000);

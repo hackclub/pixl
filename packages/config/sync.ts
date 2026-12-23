@@ -168,6 +168,9 @@ export const hackatimeCutoff = new Date(config.hackatimeCutoff);
 /** Last moment players can submit projects for review. */
 export const submissionDeadline = new Date(config.submissionDeadline);
 
+/** The moment the shop closes for good; unspent pixels are gone after this. */
+export const shopClosingDate = new Date(config.shopClosingDate);
+
 /** Seconds since epoch - the shape Hackatime's API wants. */
 export const hackatimeCutoffUnix = Math.floor(hackatimeCutoff.getTime() / 1000);
 
