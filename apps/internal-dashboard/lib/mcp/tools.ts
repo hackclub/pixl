@@ -2601,6 +2601,431 @@ export const TOOLS: McpToolDef[] = [
       };
     },
   }),
+
+  // ---- review and player activity (added for staff audits) ----------------
+  defineTool({
+    name: "player_projects",
+    title: "Player projects",
+    description:
+      "Every project one player owns, any status: id, name, status, kind, created and shipped times, banned/archived flags, and the latest review verdict with its approved hours. Owner-only. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema, limit: z.number().int().min(1).max(200).optional().describe("1-200, default 100") }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select p.id, p.name, p.status, p.kind, p.created_at, p.shipped_at,
+                (p.banned_at is not null) as banned, (p.archived_at is not null) as archived,
+                latest.verdict, latest.approved_hours
+           from projects p
+           left join lateral (
+             select verdict, approved_hours from review_audits ra
+              where ra.project_id = p.id order by ra.created_at desc limit 1
+           ) latest on true
+          where p.user_id = $1
+          order by p.created_at desc limit $2`,
+        [args.id, args.limit ?? 100],
+      );
+      return {
+        projects: rows.map((r) => ({
+          id: finiteNumber(r.id),
+          name: safeText(r.name, 200),
+          status: safeText(r.status, 32),
+          kind: safeText(r.kind, 16),
+          created_at: isoOrNull(r.created_at),
+          shipped_at: isoOrNull(r.shipped_at),
+          banned: r.banned === true,
+          archived: r.archived === true,
+          latest_verdict: r.verdict === null ? null : safeText(r.verdict, 40),
+          latest_approved_hours: r.approved_hours === null ? null : finiteNumber(r.approved_hours),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_reviews",
+    title: "Every review of a player's projects",
+    description:
+      "Every review verdict written on any of one player's projects, oldest first: project id and name, verdict, the reviewer's display name, claimed and approved hours, and the hours change. Review notes are never returned. Owner-only. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      id: uuidSchema,
+      verdict: z.string().trim().max(40).regex(/^[a-z_]+$/).optional().describe("Only this verdict, e.g. approved"),
+      limit: z.number().int().min(1).max(500).optional().describe("1-500, default 200"),
+    }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select ra.created_at, ra.project_id, p.name as project_name, ra.verdict, ra.reviewer,
+                ra.claimed_hours, ra.approved_hours
+           from review_audits ra join projects p on p.id = ra.project_id
+          where p.user_id = $1 and ($2::text is null or ra.verdict = $2)
+          order by ra.created_at asc limit $3`,
+        [args.id, args.verdict ?? null, args.limit ?? 200],
+      );
+      return {
+        reviews: rows.map((r) => {
+          const claimed = r.claimed_hours === null ? null : finiteNumber(r.claimed_hours);
+          const approved = r.approved_hours === null ? null : finiteNumber(r.approved_hours);
+          return {
+            at: isoOrNull(r.created_at),
+            project_id: finiteNumber(r.project_id),
+            project_name: safeText(r.project_name, 200),
+            verdict: safeText(r.verdict, 40),
+            reviewer: safeText(displayNameSafe(String(r.reviewer ?? "")), 80),
+            claimed_hours: claimed,
+            approved_hours: approved,
+            hours_change: claimed !== null && approved !== null ? Math.round((approved - claimed) * 100) / 100 : null,
+          };
+        }),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_activity",
+    title: "Player activity summary",
+    description:
+      "One player at a glance: project counts by status, review verdict counts, total approved hours, pixel balance and credit/debit totals, bans (total and active), moderation actions, order counts by status, and the last time anything happened. Aggregates only. Owner-only. " +
+      NO_PII,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const uid = args.id;
+      const [u, projects, verdicts, pixels, bans, mod, orders, last] = await Promise.all([
+        q(`select display_name, created_at, pixels from users where id = $1 limit 1`, [uid]),
+        q(
+          `select count(*)::int as total,
+                  count(*) filter (where status = 'shipped')::int as shipped,
+                  count(*) filter (where status = 'approved')::int as approved,
+                  count(*) filter (where banned_at is not null)::int as banned,
+                  count(*) filter (where archived_at is not null)::int as archived
+             from projects where user_id = $1`,
+          [uid],
+        ),
+        q(
+          `select ra.verdict, count(*)::int as n,
+                  coalesce(sum(ra.approved_hours) filter (where ra.verdict in ('approved','first_pass_approved')), 0)::float8 as hours
+             from review_audits ra join projects p on p.id = ra.project_id
+            where p.user_id = $1 group by ra.verdict order by ra.verdict`,
+          [uid],
+        ),
+        q(
+          `select count(*)::int as n,
+                  coalesce(sum(amount) filter (where amount > 0), 0)::bigint as credited,
+                  coalesce(sum(amount) filter (where amount < 0), 0)::bigint as debited
+             from pixel_transactions where user_id = $1`,
+          [uid],
+        ),
+        q(
+          `select count(*)::int as total,
+                  count(*) filter (where lifted_at is null and (expires_at is null or expires_at > now()))::int as active
+             from bans where user_id = $1`,
+          [uid],
+        ),
+        q(`select count(*)::int as n, max(created_at) as last_at from mod_actions where user_id = $1`, [uid]),
+        q(`select status, count(*)::int as n from shop_orders where user_id = $1 group by status order by status`, [uid]),
+        q(
+          `select greatest(
+                    (select max(created_at) from projects where user_id = $1),
+                    (select max(created_at) from pixel_transactions where user_id = $1),
+                    (select max(created_at) from mod_actions where user_id = $1),
+                    (select max(created_at) from shop_orders where user_id = $1)
+                  ) as last_at`,
+          [uid],
+        ),
+      ]);
+      const player = u[0];
+      if (!player) throw new McpToolError("No player with that id.");
+      const p = projects[0] ?? {};
+      const px = pixels[0] ?? {};
+      const b = bans[0] ?? {};
+      return {
+        player: { id: uid, display_name: safeText(player.display_name, 80), joined_at: isoOrNull(player.created_at), pixels: finiteNumber(player.pixels) },
+        projects: { total: finiteNumber(p.total), shipped: finiteNumber(p.shipped), approved: finiteNumber(p.approved), banned: finiteNumber(p.banned), archived: finiteNumber(p.archived) },
+        reviews: verdicts.map((r) => ({ verdict: safeText(r.verdict, 40), count: finiteNumber(r.n), approved_hours: Math.round(finiteNumber(r.hours) * 100) / 100 })),
+        pixels: { transactions: finiteNumber(px.n), credited: finiteNumber(px.credited), debited: finiteNumber(px.debited) },
+        bans: { total: finiteNumber(b.total), active: finiteNumber(b.active) },
+        moderation_actions: finiteNumber(mod[0]?.n),
+        orders_by_status: orders.map((r) => ({ status: safeText(r.status, 32), count: finiteNumber(r.n) })),
+        last_activity_at: isoOrNull(last[0]?.last_at),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "player_bans",
+    title: "Player ban history",
+    description:
+      "Every ban on one player, newest first, including lifted ones: when issued, when it expires, when lifted, and the staff member who issued it (display name). The ban reason is not returned. Owner-only. " +
+      NO_PII,
+    requirement: "owner",
+    input: z.object({ id: uuidSchema }),
+    auditTarget: (a) => `user:${a.id}`,
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select b.created_at, b.expires_at, b.lifted_at, b.banned_by from bans b where b.user_id = $1 order by b.created_at desc limit 100`,
+        [args.id],
+      );
+      return {
+        bans: rows.map((r) => ({
+          issued_at: isoOrNull(r.created_at),
+          expires_at: isoOrNull(r.expires_at),
+          lifted_at: isoOrNull(r.lifted_at),
+          issued_by: safeText(displayNameSafe(String(r.banned_by ?? "")), 80),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "reviewer_activity",
+    title: "Reviewer activity",
+    description:
+      "Every review a reviewer wrote, matched by a part of their display name: verdict counts over 7, 30 and 90 days, distinct projects touched, and when they last reviewed. Owner-only. " +
+      NO_PII,
+    requirement: "owner",
+    input: z.object({
+      reviewerName: z.string().trim().min(2).max(64).describe("Part of the reviewer's display name"),
+    }),
+    run: async (_a, args, q) => {
+      const pattern = `%${escapeLikePattern(args.reviewerName)}%`;
+      const [rows, totals] = await Promise.all([
+        q(
+          `select verdict,
+                  (count(*) filter (where created_at >= now() - interval '7 days'))::int as d7,
+                  (count(*) filter (where created_at >= now() - interval '30 days'))::int as d30,
+                  count(*)::int as d90
+             from review_audits
+            where reviewer ilike $1 escape '\\' and created_at >= now() - interval '90 days'
+            group by verdict order by verdict`,
+          [pattern],
+        ),
+        q(
+          `select count(distinct project_id)::int as projects, max(created_at) as last_at,
+                  array_agg(distinct reviewer) as labels
+             from review_audits where reviewer ilike $1 escape '\\' and created_at >= now() - interval '90 days'`,
+          [pattern],
+        ),
+      ]);
+      const names = [...new Set(((totals[0]?.labels as string[] | null) ?? []).map((l) => safeText(displayNameSafe(String(l)), 80)))];
+      return {
+        matched_names: names.slice(0, 10),
+        verdicts: rows.map((r) => ({ verdict: safeText(r.verdict, 40), last_7d: finiteNumber(r.d7), last_30d: finiteNumber(r.d30), last_90d: finiteNumber(r.d90) })),
+        distinct_projects_90d: finiteNumber(totals[0]?.projects),
+        last_review_at: isoOrNull(totals[0]?.last_at),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "review_audits_search",
+    title: "Search review verdicts",
+    description:
+      "Review verdicts filtered by verdict, reviewer name part, project id and look-back window, newest first. Reviewer display names only; review notes are never returned. Owner-only. " +
+      NO_PII +
+      " " +
+      UNTRUSTED,
+    requirement: "owner",
+    input: z.object({
+      verdict: z.string().trim().max(40).regex(/^[a-z_]+$/).optional(),
+      reviewerName: z.string().trim().min(2).max(64).optional(),
+      projectId: z.number().int().positive().optional(),
+      hours: z.number().int().min(1).max(2160).optional().describe("1-2160, default 168"),
+      limit: z.number().int().min(1).max(200).optional().describe("1-200, default 50"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select ra.created_at, ra.project_id, ra.verdict, ra.reviewer, ra.claimed_hours, ra.approved_hours
+           from review_audits ra
+          where ra.created_at >= now() - ($1::int * interval '1 hour')
+            and ($2::text is null or ra.verdict = $2)
+            and ($3::text is null or ra.reviewer ilike $3 escape '\\')
+            and ($4::bigint is null or ra.project_id = $4)
+          order by ra.created_at desc limit $5`,
+        [
+          args.hours ?? 168,
+          args.verdict ?? null,
+          args.reviewerName ? `%${escapeLikePattern(args.reviewerName)}%` : null,
+          args.projectId ?? null,
+          args.limit ?? 50,
+        ],
+      );
+      return {
+        reviews: rows.map((r) => ({
+          at: isoOrNull(r.created_at),
+          project_id: finiteNumber(r.project_id),
+          verdict: safeText(r.verdict, 40),
+          reviewer: safeText(displayNameSafe(String(r.reviewer ?? "")), 80),
+          claimed_hours: r.claimed_hours === null ? null : finiteNumber(r.claimed_hours),
+          approved_hours: r.approved_hours === null ? null : finiteNumber(r.approved_hours),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "hours_deflations",
+    title: "Hours deflated by reviewers",
+    description:
+      "Reviews where approved hours came in below claimed hours, biggest cut first: project id, reviewer display name, claimed and approved hours, and the cut. Owner-only. " +
+      NO_PII,
+    requirement: "owner",
+    input: z.object({
+      hours: z.number().int().min(1).max(2160).optional().describe("1-2160, default 168"),
+      limit: z.number().int().min(1).max(200).optional().describe("1-200, default 25"),
+    }),
+    run: async (_a, args, q) => {
+      const rows = await q(
+        `select ra.created_at, ra.project_id, ra.reviewer, ra.claimed_hours, ra.approved_hours,
+                (ra.claimed_hours - ra.approved_hours)::float8 as cut
+           from review_audits ra
+          where ra.created_at >= now() - ($1::int * interval '1 hour')
+            and ra.claimed_hours is not null and ra.approved_hours is not null
+            and ra.approved_hours < ra.claimed_hours
+          order by cut desc limit $2`,
+        [args.hours ?? 168, args.limit ?? 25],
+      );
+      return {
+        deflations: rows.map((r) => ({
+          at: isoOrNull(r.created_at),
+          project_id: finiteNumber(r.project_id),
+          reviewer: safeText(displayNameSafe(String(r.reviewer ?? "")), 80),
+          claimed_hours: finiteNumber(r.claimed_hours),
+          approved_hours: finiteNumber(r.approved_hours),
+          cut_hours: Math.round(finiteNumber(r.cut) * 100) / 100,
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "verdict_daily",
+    title: "Verdicts per day",
+    description: "Review verdicts per day over the last N days, split by verdict. Owner-only. " + NO_PII,
+    requirement: "owner",
+    input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 14") }),
+    run: async (_a, args, q) => {
+      const days = args.days ?? 14;
+      const rows = await q(
+        `select date_trunc('day', created_at) as day, verdict, count(*)::int as n
+           from review_audits where created_at >= now() - ($1::int * interval '1 day')
+          group by 1, 2 order by 1 desc, 2`,
+        [days],
+      );
+      return {
+        days,
+        rows: rows.map((r) => ({ day: isoOrNull(r.day), verdict: safeText(r.verdict, 40), count: finiteNumber(r.n) })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "pixels_flow",
+    title: "Pixel credits and debits per day",
+    description: "Pixels credited and debited per day over the last N days, with the number of transactions. Totals only, no reasons. Owner-only. " + NO_PII,
+    requirement: "owner",
+    input: z.object({ days: z.number().int().min(1).max(90).optional().describe("1-90, default 14") }),
+    run: async (_a, args, q) => {
+      const days = args.days ?? 14;
+      const rows = await q(
+        `select date_trunc('day', created_at) as day,
+                count(*)::int as transactions,
+                coalesce(sum(amount) filter (where amount > 0), 0)::bigint as credited,
+                coalesce(sum(amount) filter (where amount < 0), 0)::bigint as debited
+           from pixel_transactions where created_at >= now() - ($1::int * interval '1 day')
+          group by 1 order by 1 desc`,
+        [days],
+      );
+      return {
+        days,
+        rows: rows.map((r) => ({
+          day: isoOrNull(r.day),
+          transactions: finiteNumber(r.transactions),
+          credited: finiteNumber(r.credited),
+          debited: finiteNumber(r.debited),
+        })),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "first_pass_backlog",
+    title: "First-pass backlog",
+    description:
+      "Shipped projects still waiting for a verdict, by kind: how many, and the age of the oldest. Counts only, no project ids. Within your review scope. " +
+      NO_PII,
+    requirement: "reviewer",
+    input: noInput,
+    run: async (access, _args, q) => {
+      const kind = scopeKind(access);
+      const rows = await q(
+        `select kind, count(*)::int as n, min(shipped_at) as oldest
+           from projects
+          where status = 'shipped' and archived_at is null and rejected_at is null and banned_at is null
+            and ($1::text is null or kind = $1)
+          group by kind order by kind`,
+        [kind],
+      );
+      const now = Date.now();
+      return {
+        backlog: rows.map((r) => {
+          const oldest = r.oldest ? new Date(String(r.oldest)).getTime() : null;
+          return {
+            kind: safeText(r.kind, 16),
+            waiting: finiteNumber(r.n),
+            oldest_waiting_hours: oldest === null ? null : Math.round((now - oldest) / 360_000) / 10,
+          };
+        }),
+      };
+    },
+  }),
+
+  defineTool({
+    name: "project_review_summary",
+    title: "Project review summary",
+    description:
+      "One project's review record: verdict counts, the latest verdict and approved hours, and how many reviewers touched it. No names and no notes. Only projects your review scope may open. " +
+      NO_PII,
+    requirement: "reviewer",
+    input: z.object({ id: z.number().int().positive() }),
+    auditTarget: (a) => `project:${a.id}`,
+    run: async (access, args, q) => {
+      const p = await visibleReviewProject(access, args.id, q, "p.id, p.name, p.status, p.kind");
+      const [counts, latest] = await Promise.all([
+        q(
+          `select verdict, count(*)::int as n, count(distinct reviewer)::int as reviewers
+             from review_audits where project_id = $1 group by verdict order by verdict`,
+          [args.id],
+        ),
+        q(
+          `select verdict, claimed_hours, approved_hours, created_at from review_audits
+            where project_id = $1 order by created_at desc limit 1`,
+          [args.id],
+        ),
+      ]);
+      const last = latest[0];
+      return {
+        project: { id: finiteNumber(p.id), name: safeText(p.name, 200), status: safeText(p.status, 32) },
+        verdicts: counts.map((r) => ({ verdict: safeText(r.verdict, 40), count: finiteNumber(r.n), reviewers: finiteNumber(r.reviewers) })),
+        latest: last
+          ? {
+              verdict: safeText(last.verdict, 40),
+              claimed_hours: last.claimed_hours === null ? null : finiteNumber(last.claimed_hours),
+              approved_hours: last.approved_hours === null ? null : finiteNumber(last.approved_hours),
+              at: isoOrNull(last.created_at),
+            }
+          : null,
+      };
+    },
+  }),
 ];
 
 // Helpers used by the tools above.
