@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Card, CardTitle, Notice, PageHeader } from "@/components/ui/primitives";
 import { serverApi } from "@/lib/server-api";
+import { GRANT_PITCH, GRANT_RULES } from "./grant";
 import { NpsForm } from "./nps-form";
 
 export const metadata: Metadata = { title: "Feedback" };
@@ -26,6 +27,9 @@ export default async function NpsPage() {
         <Notice tone="good">Thanks, you already answered this round. We read every answer.</Notice>
       ) : (
         <Card>
+          <p className="mb-4 text-sm">
+            <strong>{GRANT_PITCH}</strong> {GRANT_RULES}
+          </p>
           <CardTitle className="mb-3 text-gold">QUICK FEEDBACK</CardTitle>
           <NpsForm />
         </Card>

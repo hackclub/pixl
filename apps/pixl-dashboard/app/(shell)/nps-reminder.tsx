@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button, buttonVariants } from "@/components/ui/primitives";
+import { GRANT_PITCH, GRANT_RULES } from "./nps/grant";
 
 // Shown until the player answers this month's feedback survey: a strip on every
 // signed-in page that cannot be closed, plus a popup once per browser session.
@@ -36,8 +37,8 @@ export function NpsReminder({ wave }: { wave: string }) {
         className="mx-auto mt-[14px] flex max-w-[1120px] flex-wrap items-center justify-between gap-x-6 gap-y-3 border-2 border-stroke bg-gold px-[20px] py-[14px] text-[#16161e] shadow-[4px_4px_0_var(--stroke)]"
       >
         <div className="min-w-0 flex-1">
-          <p className="text-[18px] font-bold leading-tight text-[#16161e]">Please fill out the feedback form!</p>
-          <p className="text-[13px] text-[#16161e]">It takes about a minute, only one question is required, and we read every answer.</p>
+          <p className="text-[18px] font-bold leading-tight text-[#16161e]">Fill out the feedback form, win a $10 food grant!</p>
+          <p className="text-[13px] text-[#16161e]">{GRANT_PITCH} {GRANT_RULES}</p>
         </div>
         <Link href="/nps" className={buttonVariants({ variant: "dark" })}>
           FILL IT OUT
@@ -48,7 +49,7 @@ export function NpsReminder({ wave }: { wave: string }) {
         open={popup}
         onOpenChange={setPopup}
         title="HOW DID WE DO?"
-        description="Pixl wants your feedback. It takes about a minute and only one question is required."
+        description={`Pixl wants your feedback, it takes about a minute. ${GRANT_PITCH} ${GRANT_RULES}`}
       >
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" onClick={() => setPopup(false)}>
