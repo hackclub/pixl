@@ -1,5 +1,5 @@
 import { requirePage } from "@/lib/guard";
-import { listPixelTransactions, totalWalletPixels } from "@/lib/db";
+import { listPixelTransactions, shopLockedOutStats, totalWalletPixels } from "@/lib/db";
 import { PIXEL_REASON_LABEL } from "@/lib/pixelSources";
 import { config } from "@/app/_generated/config";
 import { PixelAdjustForm } from "@/app/_components/PixelAdjustForm";
@@ -66,7 +66,11 @@ export default async function PixelsPage({
 }) {
   const access = await requirePage("owner");
   const { page, filter, user, error, adjusted } = await searchParams;
-  const [all, net] = await Promise.all([listPixelTransactions(1000), totalWalletPixels()]);
+  const [all, net, lockedOut] = await Promise.all([
+    listPixelTransactions(1000),
+    totalWalletPixels(),
+    shopLockedOutStats(),
+  ]);
 
   // amount is bigint in Postgres, which the driver hands back as a string.
   // Summing it with plain `+` would silently concatenate strings.
@@ -116,6 +120,13 @@ export default async function PixelsPage({
         <Stat label="Given out" value={fmt(issued)} tone="success" icon="up-caret" href={qp({ filter: "given" })} hint={usd(issued)} />
         <Stat label="Spent / removed" value={fmt(-spent)} tone="danger" icon="down-caret" href={qp({ filter: "spent" })} hint={usd(-spent)} />
         <Stat label="Net in wallets" value={fmt(net)} icon="purse-fill" href={qp({ filter: "all" })} hint={usd(net)} />
+        <Stat
+          label="Can't afford anything"
+          value={fmt(lockedOut.players)}
+          tone="warning"
+          icon="credit-card-forbidden"
+          hint={`Under ${fmt(lockedOut.floor)} px, holding ${fmt(lockedOut.pixels)} px total (${usd(lockedOut.pixels).replace("About ", "about ")})`}
+        />
       </StatGrid>
 
       {access.isOwner && <PixelAdjustForm />}

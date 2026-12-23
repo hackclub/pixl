@@ -2219,6 +2219,51 @@ export async function totalWalletPixels(): Promise<number> {
   return (data ?? []).reduce((s, u) => s + (Number(u.pixels) || 0), 0);
 }
 
+export interface ShopLockedOutStats {
+  // Players whose balance is below the cheapest item they could buy.
+  players: number;
+  // Pixels those players hold. Negative balances count as 0 so a debt does
+  // not hide what the stuck players actually own.
+  pixels: number;
+  // Cheapest buyable item price across the shop, for the card's caption.
+  floor: number;
+}
+
+// Players who cannot afford anything in the shop right now: balance under the
+// cheapest active, public item in their own region (falls back to the cheapest
+// item anywhere if their region has none).
+export async function shopLockedOutStats(): Promise<ShopLockedOutStats> {
+  try {
+    const rows = await sql<{ players: number; pixels: number; floor: number | null }[]>`
+      with regional as (
+        select region, min(price) as floor
+          from shop_items
+         where active and reserved_user_id is null and price > 0
+         group by region
+      ),
+      global as (
+        select min(price) as floor
+          from shop_items
+         where active and reserved_user_id is null and price > 0
+      )
+      select count(*)::int as players,
+             coalesce(sum(greatest(u.pixels, 0)), 0)::float8 as pixels,
+             (select floor from global)::int as floor
+        from users u
+        left join regional r on r.region = u.region
+       where u.pixels < coalesce(r.floor, (select floor from global))`;
+    const r = rows[0];
+    return {
+      players: Number(r?.players) || 0,
+      pixels: Number(r?.pixels) || 0,
+      floor: Number(r?.floor) || 0,
+    };
+  } catch (e) {
+    console.error("shopLockedOutStats", (e as Error).message);
+    return { players: 0, pixels: 0, floor: 0 };
+  }
+}
+
 // The pixel ledger, newest first: every credit (and, later, spend). amount is
 // signed , positive is pixels given out, negative is spent.
 export async function listPixelTransactions(limit = 1000): Promise<PixelTxRow[]> {
