@@ -121,6 +121,17 @@ minted by hand on `/mcp`.
 | `ticket_stats` | helper | Open/closed ticket counts, oldest open age, throughput |
 | `referral_leaderboard` | owner | Top referrers by rewarded referrals and pixels earned |
 | `player_retention` | owner | New players per week and how many shipped |
+| `player_projects` | owner | Every project one player owns, any status, with the latest verdict |
+| `player_reviews` | owner | Every review verdict on a player's projects, oldest first (no notes) |
+| `player_activity` | owner | One player's aggregates: projects, verdicts, hours, pixels, bans, orders, last activity |
+| `player_bans` | owner | Ban history for one player, lifted ones included (no reasons) |
+| `reviewer_activity` | owner | A reviewer's verdict counts over 7/30/90 days, matched by name part |
+| `review_audits_search` | owner | Verdicts filtered by verdict, reviewer name, project and window (no notes) |
+| `hours_deflations` | owner | Reviews where approved hours fell below claimed, biggest cut first |
+| `verdict_daily` | owner | Verdicts per day, split by verdict |
+| `pixels_flow` | owner | Pixels credited and debited per day (totals only) |
+| `first_pass_backlog` | reviewer | Shipped projects awaiting a verdict, by kind and oldest age (your queue scope) |
+| `project_review_summary` | reviewer | One project's verdict counts and latest verdict, no names or notes |
 
 Owners satisfy every role gate, so they get all of the above.
 

@@ -652,3 +652,67 @@ describe("registerMcpTools", () => {
     expect(text).toContain("Sticker");
   });
 });
+
+describe("review and player activity tools", () => {
+  const NEW_OWNER = ["player_projects", "player_reviews", "player_activity", "player_bans", "reviewer_activity", "review_audits_search", "hours_deflations", "verdict_daily", "pixels_flow"];
+  const NEW_REVIEWER = ["first_pass_backlog", "project_review_summary"];
+
+  test("owners get every new tool, reviewers only the two review-scoped ones, helpers none", () => {
+    for (const n of [...NEW_OWNER, ...NEW_REVIEWER]) expect(names(owner)).toContain(n);
+    for (const n of NEW_REVIEWER) expect(names(reviewer)).toContain(n);
+    for (const n of NEW_OWNER) expect(names(reviewer)).not.toContain(n);
+    for (const n of [...NEW_OWNER, ...NEW_REVIEWER]) expect(names(helper)).not.toContain(n);
+  });
+
+  test("player_reviews never selects review notes and returns no Slack ids", async () => {
+    const { server, handlers } = fakeServer();
+    const sql: string[] = [];
+    registerMcpTools(server, owner, {
+      onCall: () => {},
+      query: async (t) => {
+        sql.push(t);
+        return [{ created_at: "2026-12-01T00:00:00Z", project_id: 7, project_name: "p", verdict: "approved", reviewer: "Ada Lovelace (U0ABCDEF1)", claimed_hours: 10, approved_hours: 8 }];
+      },
+    });
+    const out = JSON.parse((await handlers.get("player_reviews")!({ id: "11111111-1111-4111-8111-111111111111" })).content[0]!.text);
+    expect(sql[0]).not.toMatch(/\.note\b/);
+    expect(out.reviews[0].reviewer).toBe("Ada Lovelace");
+    expect(out.reviews[0].hours_change).toBe(-2);
+    expect(JSON.stringify(out)).not.toContain("U0ABCDEF1");
+  });
+
+  test("reviewer_activity escapes LIKE wildcards in the name it searches", async () => {
+    const { server, handlers } = fakeServer();
+    const params: unknown[][] = [];
+    registerMcpTools(server, owner, {
+      onCall: () => {},
+      query: async (_t, p = []) => (params.push(p), []),
+    });
+    await handlers.get("reviewer_activity")!({ reviewerName: "50%_off" });
+    expect(params[0]![0]).not.toBe("%50%_off%");
+    expect(String(params[0]![0])).toContain("\\%");
+  });
+
+  test("hours_deflations and verdict_daily return their shapes", async () => {
+    const { server, handlers } = fakeServer();
+    registerMcpTools(server, owner, {
+      onCall: () => {},
+      query: async () => [{ created_at: "2026-12-01T00:00:00Z", project_id: 3, reviewer: "Grace (U0X)", claimed_hours: 12, approved_hours: 9.5, cut: 2.5, day: "2026-12-01T00:00:00Z", verdict: "approved", n: 4 }],
+    });
+    const d = JSON.parse((await handlers.get("hours_deflations")!({})).content[0]!.text);
+    expect(d.deflations[0]).toMatchObject({ reviewer: "Grace", cut_hours: 2.5 });
+    const v = JSON.parse((await handlers.get("verdict_daily")!({ days: 3 })).content[0]!.text);
+    expect(v).toMatchObject({ days: 3, rows: [{ verdict: "approved", count: 4 }] });
+  });
+
+  test("first_pass_backlog is scoped to the reviewer's queue kind", async () => {
+    const { server, handlers } = fakeServer();
+    const params: unknown[][] = [];
+    registerMcpTools(server, access("U0HW2", { adminPermissions: ["review", "review_hardware_only"] }), {
+      onCall: () => {},
+      query: async (_t, p = []) => (params.push(p), []),
+    });
+    await handlers.get("first_pass_backlog")!({});
+    expect(params[0]![0]).toBe("hardware");
+  });
+});
