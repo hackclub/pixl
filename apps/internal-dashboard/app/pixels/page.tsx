@@ -121,11 +121,11 @@ export default async function PixelsPage({
         <Stat label="Spent / removed" value={fmt(-spent)} tone="danger" icon="down-caret" href={qp({ filter: "spent" })} hint={usd(-spent)} />
         <Stat label="Net in wallets" value={fmt(net)} icon="purse-fill" href={qp({ filter: "all" })} hint={usd(net)} />
         <Stat
-          label="Can't afford anything"
-          value={fmt(lockedOut.players)}
+          label="Stuck pixels"
+          value={fmt(lockedOut.pixels)}
           tone="warning"
           icon="credit-card-forbidden"
-          hint={`Under ${fmt(lockedOut.floor)} px, holding ${fmt(lockedOut.pixels)} px total (${usd(lockedOut.pixels).replace("About ", "about ")})`}
+          hint={`Held by players under ${fmt(lockedOut.floor)} px, the cheapest real item (${usd(lockedOut.pixels).replace("About ", "about ")})`}
         />
       </StatGrid>
 
