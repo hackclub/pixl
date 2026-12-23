@@ -44,6 +44,10 @@ export const config = {
       }
     ]
   },
+  "results": {
+    "hoursShipped": 5415,
+    "hoursShippedSource": "Airtable YSWS Project Submission, submitted rows, snapshot 2026-12-23"
+  },
   "team": [
     "Gabin",
     "Ridit",
