@@ -23,10 +23,11 @@ export function Dialog({
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-100 bg-black/45" />
+        <D.Overlay className="mo-overlay fixed inset-0 z-100 bg-black/45" />
         <D.Content
           className={cn(
             panel,
+            "mo-dialog",
             "fixed top-1/2 left-1/2 z-[101] -translate-x-1/2 -translate-y-1/2 p-5",
             "max-h-[calc(100vh-48px)] w-[min(560px,calc(100vw-32px))] overflow-y-auto",
           )}

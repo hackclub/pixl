@@ -50,11 +50,14 @@ export function useTargetRect(id: string | undefined, stepKey: string): Box | nu
     };
     find();
     window.addEventListener("resize", measure);
+    // Sections rise into place, so measure again once they have settled.
+    window.addEventListener("animationend", measure, true);
     window.addEventListener("scroll", measure, true);
     return () => {
       clearTimeout(timer);
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", measure);
+      window.removeEventListener("animationend", measure, true);
       window.removeEventListener("scroll", measure, true);
     };
   }, [id, stepKey]);

@@ -44,7 +44,7 @@ export async function IdeaBoard({ sort, q }: { sort: IdeaSort; q: string }) {
       ) : ideas.length === 0 ? (
         <EmptyNote>{q ? "NO IDEAS MATCH THAT SEARCH." : "NO IDEAS YET, POST THE FIRST ONE!"}</EmptyNote>
       ) : (
-        <div className="grid grid-cols-2 gap-3 max-[640px]:grid-cols-1">
+        <div className="mo-stagger grid grid-cols-2 gap-3 max-[640px]:grid-cols-1">
           {ideas.map((i) =>
             i.is_collab ? <PosterCard key={String(i.id)} idea={i} /> : <IdeaCard key={String(i.id)} idea={i} />,
           )}

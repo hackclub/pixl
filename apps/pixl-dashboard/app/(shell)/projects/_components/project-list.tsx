@@ -125,7 +125,7 @@ export function ProjectList({
   return (
     <>
       <div className={sectionH}>MY PROJECTS · {projects.length}</div>
-      <div className="flex flex-col gap-[12px]">
+      <div className="mo-stagger flex flex-col gap-[12px]">
         {projects.map((p) => (
           <ProjectRow key={p.id} p={p} stats={stats} blackout={blackout} />
         ))}

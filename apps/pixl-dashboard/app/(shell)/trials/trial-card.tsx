@@ -17,7 +17,7 @@ export interface TrialQuest {
 }
 
 // Grid for a page of TrialCards.
-export const trialsGrid = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,440px),1fr))] gap-[20px]";
+export const trialsGrid = "mo-stagger grid grid-cols-[repeat(auto-fill,minmax(min(100%,440px),1fr))] gap-[20px]";
 
 // A Trial as a plain panel, readable in both themes (the old raffle-ticket
 // art had no dark variant).

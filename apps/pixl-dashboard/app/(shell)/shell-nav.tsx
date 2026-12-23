@@ -15,7 +15,7 @@ import { ICONS, MOBILE_PRIMARY, MORE_ICON, NAV_GROUPS, NPS_LINK } from "./nav-da
 // Below 900px the sidebar becomes a bottom dock: secondary links hide there
 // and open from the MORE sheet instead.
 const navLinkClass = cn(
-  "group flex items-center gap-[10px] border-2 border-transparent px-[10px] py-[6px]",
+  "mo-press group flex items-center gap-[10px] border-2 border-transparent px-[10px] py-[6px]",
   "font-pixel text-[14.5px] font-medium tracking-[.8px] text-ink",
   // Hover only adds a background; text stays pinned so the base a:hover gold doesn't show through.
   "transition-[background-color] duration-[130ms] hover:bg-panel-2 hover:text-ink",

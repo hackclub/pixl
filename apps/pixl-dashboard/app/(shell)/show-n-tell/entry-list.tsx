@@ -35,7 +35,7 @@ export function EntryList({ initial }: { initial: SttEntry[] }) {
           {msg}
         </Notice>
       ) : null}
-      <div className="mt-[22px] flex flex-col gap-[14px]">
+      <div className="mo-stagger mt-[22px] flex flex-col gap-[14px]">
         {entries.map((e, i) => (
           <div
             key={e.id}

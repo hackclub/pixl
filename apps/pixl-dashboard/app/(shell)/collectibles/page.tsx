@@ -69,7 +69,7 @@ export default async function CollectiblesPage() {
           {items.length === 0 ? (
             <EmptyNote>NO COLLECTIBLES IN THE STORE YET. CHECK BACK SOON.</EmptyNote>
           ) : (
-            <div className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4">
+            <div className="mo-stagger mt-6 grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4">
               {items.map((c) => (
                 <CollectibleCard key={String(c.id)} c={c} balance={balance} />
               ))}
