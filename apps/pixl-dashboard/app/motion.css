@@ -1,0 +1,101 @@
+/* ---- Signed-in page motion ----------------------------------------------
+   The internal dashboard's feel (app/_ui/motion.css there): springy but short,
+   transform and opacity only, all of it off under reduced motion. Everything
+   sits in the components layer, so any utility on an element (its own
+   animate-* included) wins over these. Classes are mo-* because px-* would
+   read as Tailwind padding to tailwind-merge. */
+@layer components {
+  :root {
+    --mo-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --mo-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes mo-rise { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes mo-fade { from { opacity: 0; } }
+  @keyframes mo-pop { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+  @keyframes mo-badge { from { opacity: 0; transform: scale(0.8); } }
+  @keyframes mo-shimmer { to { transform: translateX(100%); } }
+
+  /* Route progress bar (components/route-progress.tsx). */
+  .mo-progress {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 110;
+    height: 3px;
+    pointer-events: none;
+    transform-origin: left;
+    transform: scaleX(0);
+    opacity: 0;
+    background: linear-gradient(90deg, var(--accent), var(--gold));
+  }
+  /* Creeps toward 90% and waits there; it never claims to be done early. */
+  .mo-progress[data-phase="loading"] {
+    opacity: 1;
+    transform: scaleX(0.9);
+    transition: transform 8s cubic-bezier(0.05, 0.7, 0.1, 1), opacity 120ms ease;
+  }
+  .mo-progress[data-phase="done"] {
+    opacity: 0;
+    transform: scaleX(1);
+    transition: transform 180ms ease-out, opacity 260ms ease 160ms;
+  }
+
+  /* Page entrance: sections cascade in when a section opens. */
+  .mo-page > *, .mo-page > :only-child > * { animation: mo-rise 380ms var(--mo-out) backwards; }
+  .mo-page > :nth-child(2), .mo-page > :only-child > :nth-child(2) { animation-delay: 40ms; }
+  .mo-page > :nth-child(3), .mo-page > :only-child > :nth-child(3) { animation-delay: 80ms; }
+  .mo-page > :nth-child(4), .mo-page > :only-child > :nth-child(4) { animation-delay: 120ms; }
+  .mo-page > :nth-child(5), .mo-page > :only-child > :nth-child(5) { animation-delay: 160ms; }
+  .mo-page > :nth-child(n + 6), .mo-page > :only-child > :nth-child(n + 6) { animation-delay: 200ms; }
+
+  /* Grids and lists: a short staggered rise (first 12 only). Items keep their
+     React key, so filtering only animates what newly appears. */
+  .mo-stagger > * {
+    animation: mo-rise 340ms var(--mo-out) backwards;
+    animation-delay: calc(min(var(--row, 0), 11) * 24ms);
+  }
+  .mo-stagger > :nth-child(2) { --row: 1; }
+  .mo-stagger > :nth-child(3) { --row: 2; }
+  .mo-stagger > :nth-child(4) { --row: 3; }
+  .mo-stagger > :nth-child(5) { --row: 4; }
+  .mo-stagger > :nth-child(6) { --row: 5; }
+  .mo-stagger > :nth-child(7) { --row: 6; }
+  .mo-stagger > :nth-child(8) { --row: 7; }
+  .mo-stagger > :nth-child(9) { --row: 8; }
+  .mo-stagger > :nth-child(10) { --row: 9; }
+  .mo-stagger > :nth-child(11) { --row: 10; }
+  .mo-stagger > :nth-child(n + 12) { --row: 11; }
+
+  /* Press feedback only: buttons still never move on hover. */
+  .mo-press:active:not(:disabled) { transform: scale(0.96); }
+
+  .mo-badge { animation: mo-badge 320ms var(--mo-spring) 120ms backwards; }
+  .mo-notice { animation: mo-rise 420ms var(--mo-out) backwards; }
+  .mo-dialog { animation: mo-pop 220ms var(--mo-spring) backwards; }
+  .mo-overlay { animation: mo-fade 200ms ease backwards; }
+  details[open] > :not(summary) { animation: mo-rise 260ms var(--mo-out); }
+
+  /* Loading shimmer (app/(shell)/loading.tsx); waits a beat so a fast page never flashes it. */
+  .mo-skeleton { animation: mo-fade 200ms ease 90ms both; }
+  .mo-bone { position: relative; display: block; overflow: hidden; max-width: 100%; background: var(--panel-2); }
+  .mo-bone::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 9%, transparent), transparent);
+    animation: mo-shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* globals.css only shortens durations, which leaves the stagger delays
+     holding things invisible, so switch these off outright. */
+  @media (prefers-reduced-motion: reduce) {
+    .mo-progress, .mo-page > *, .mo-page > :only-child > *, .mo-stagger > *, .mo-badge, .mo-notice,
+    .mo-dialog, .mo-overlay, .mo-skeleton, .mo-bone::after, details[open] > :not(summary) {
+      animation: none !important;
+      transition: none !important;
+    }
+    .mo-press:active:not(:disabled) { transform: none; }
+    .mo-progress[data-phase="loading"] { transform: scaleX(1); opacity: 0.6; }
+  }
+}

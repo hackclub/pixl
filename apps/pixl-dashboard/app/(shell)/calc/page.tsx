@@ -24,7 +24,7 @@ const outV = "mt-1.5 overflow-hidden font-sans text-2xl font-bold leading-[1.1] 
 
 function Stats({ s }: { s: PayoutStats }) {
   return (
-    <div className="mt-[22px] grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3.5">
+    <div className="mo-stagger mt-[22px] grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3.5">
       <div className={out}>
         <div className={outK}>Pixels</div>
         <div className={cn(outV, "text-gold")}>{s.px.toLocaleString("en-US")}</div>

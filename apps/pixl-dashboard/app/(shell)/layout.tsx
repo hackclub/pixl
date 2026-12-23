@@ -1,4 +1,6 @@
 import { headers } from "next/headers";
+import { Suspense } from "react";
+import { RouteProgress } from "@/components/route-progress";
 import { wrap } from "@/components/ui/primitives";
 import { serverApi, serverGet } from "@/lib/server-api";
 import { getSession } from "@/lib/session";
@@ -45,6 +47,9 @@ export default async function ShellLayout({ children }: { children: React.ReactN
 
   return (
     <>
+      <Suspense>
+        <RouteProgress />
+      </Suspense>
       <ShellNav
         game={GAME_URL}
         displayName={session.displayName}

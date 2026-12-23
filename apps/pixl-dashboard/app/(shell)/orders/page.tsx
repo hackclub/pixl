@@ -24,7 +24,7 @@ export default async function OrdersPage() {
           HEAD TO THE SHOP AND SPEND SOME OF THOSE HARD-EARNED PIXELS.
         </EmptyNote>
       ) : (
-        <div className="mt-[10px] flex flex-col gap-[14px]">
+        <div className="mo-stagger mt-[10px] flex flex-col gap-[14px]">
           {orders.map((o) => (
             <OrderCard key={o.id} order={o} />
           ))}

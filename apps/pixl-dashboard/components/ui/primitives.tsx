@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 
 const buttonBase = cva(
   [
-    "inline-flex items-center gap-[7px] whitespace-nowrap rounded-none no-underline cursor-px",
+    "mo-press inline-flex items-center gap-[7px] whitespace-nowrap rounded-none no-underline cursor-px",
     "border-2 border-r-4 border-b-4 border-stroke",
     "font-pixel text-[15px] font-semibold tracking-[.5px] px-[17px] py-[9px]",
     // Hover only changes the background: buttons never move or grow.
@@ -59,7 +59,8 @@ export const panelDeep = "rounded-none border-2 border-stroke bg-panel-deep shad
 // Clickable lifted card.
 export const card = cn(
   panel,
-  "cursor-px transition-[box-shadow,transform,background-color] duration-[130ms]",
+  // Tailwind 4 moves cards with `translate`, not `transform`.
+  "cursor-px transition-[box-shadow,translate,background-color] duration-[200ms] ease-(--mo-spring)",
   "hover:-translate-x-[2px] hover:-translate-y-[2px] hover:shadow-drop-lg active:translate-none active:shadow-drop",
 );
 
@@ -79,7 +80,7 @@ export const pageSub = "mt-[8px] font-pixel text-[13px] font-medium uppercase tr
 // The shell's centred page column.
 export const wrap = "mx-auto max-w-[1120px] px-[20px] pt-[26px] pb-[72px]";
 // Auto-filling card grid (what the old global `.grid` class did).
-export const autoGrid = "grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[14px]";
+export const autoGrid = "mo-stagger grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[14px]";
 export const emptyNote = "px-[20px] py-[40px] text-center font-pixel text-[16px] leading-[1.8] tracking-[1px] text-dim";
 export const divider = "my-[30px] h-[2px] bg-stroke";
 
@@ -141,7 +142,7 @@ export function Label({ className, ...props }: ComponentProps<"label">) {
 
 const badgeBase = cva(
   [
-    "inline-flex items-center gap-[5px] rounded-none border-2 border-stroke px-[9px] py-[4px]",
+    "mo-badge inline-flex items-center gap-[5px] rounded-none border-2 border-stroke px-[9px] py-[4px]",
     "font-sans text-[12.5px] font-bold tracking-[.2px] tabular-nums",
   ],
   {
@@ -172,7 +173,7 @@ export function Badge({
 
 export function noticeClass(tone?: "bad" | "good"): string {
   return cn(
-    "border-2 border-stroke bg-panel-2 px-[12px] py-[10px] text-[14px]",
+    "mo-notice border-2 border-stroke bg-panel-2 px-[12px] py-[10px] text-[14px]",
     tone === "bad" && "bg-[color-mix(in_srgb,var(--bad)_18%,var(--panel))]",
     tone === "good" && "bg-[color-mix(in_srgb,var(--good)_18%,var(--panel))]",
   );

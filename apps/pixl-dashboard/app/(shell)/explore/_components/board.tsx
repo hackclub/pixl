@@ -31,7 +31,7 @@ export function BoardRows({
   if (rows.length === 0) return empty ? <EmptyNote>{empty}</EmptyNote> : null;
   const px = unit === "PX";
   return (
-    <ol className="m-0 flex list-none flex-col gap-2 p-0">
+    <ol className="mo-stagger m-0 flex list-none flex-col gap-2 p-0">
       {rows.map((p) => (
         <li
           key={`${p.rank}-${p.display_name}`}
