@@ -10,6 +10,7 @@ import { decryptPII, encryptPII } from "../crypto.js";
 import { beaconUnlocks } from "../beacons.js";
 import { audit } from "../audit.js";
 import { canCreateShopOrder } from "../shopOrderAuthorization.js";
+import { shopClosedFor } from "../shopClosed.js";
 import { z } from "zod";
 import { validate, v, optStr, optNum, params } from "../http/validate.js";
 
@@ -873,6 +874,10 @@ router.post("/api/shop/orders/:id/cancel", validate({ query: v.noQuery, params: 
 router.post("/api/shop/buy/:id", validate({ query: v.noQuery, params: params({ id: v.id }), body: z.object({ phone: optStr(64), option: optStr(1000), config: shopConfig, quantity: optNum, note: optStr(2000), stockChoice: optStr(500) }) }), async (req, res) => {
   const session = req.session;
   if (!session) return res.status(401).json({ ok: false });
+
+  // The shop closes for good on config.shopClosingDate (owners excepted).
+  if (shopClosedFor(session.slackId))
+    return res.status(403).json({ ok: false, error: "shop_closed" });
 
   // We physically ship every order, so an address has to be on file before we
   // let the purchase through , see /account in apps/game/web.
