@@ -30,6 +30,10 @@ if (!adminUrl) {
   let encrypt: (s: string) => string;
 
   const itemIds: Record<string, number> = {};
+  // The shop has a real closing date (config.shopClosingDate). These tests are
+  // about regions and prices, so their buyer is on the extension list and the
+  // results don't change with the day they run.
+  const BUYER = "UREGIONTEST";
 
   async function createUser(opts: { country: string; region?: string; regionAuto?: boolean; pixels?: number }) {
     const [row] = await db<{ id: string }[]>`
@@ -87,6 +91,8 @@ if (!adminUrl) {
     for (const [key, value] of [
       ["JWT_SECRET", randomBytes(16).toString("hex")],
       ["PII_ENCRYPTION_KEY", randomBytes(32).toString("hex")],
+      ["SHOP_EXTENSION_SLACK_IDS", BUYER],
+      ["SHOP_EXTENSION_UNTIL", "2999-01-01T00:00:00Z"],
     ] as const) {
       if (process.env[key] === undefined) {
         process.env[key] = value;
@@ -100,7 +106,7 @@ if (!adminUrl) {
     await pgCompat.connectForTests(testUrl.toString());
     const [{ name }] = await pgCompat.sql.unsafe("select current_database() as name");
     if (name !== dbName) throw new Error(`refusing to run against ${name}`);
-    issueToken = (userId) => issueSessionToken({ client: "web", userId, displayName: "tester" });
+    issueToken = (userId) => issueSessionToken({ client: "web", userId, displayName: "tester", slackId: BUYER });
     encrypt = encryptPII;
 
     itemIds.europe = await createItem("Eu Widget", "EUROPE");
