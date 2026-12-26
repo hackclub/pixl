@@ -26,6 +26,10 @@ export interface NpsRow {
   /** Who answered. Only the owner-only NPS page shows these. */
   name?: string;
   slackId?: string;
+  playerId?: string;
+  /** Raffle facts, judged today rather than at answer time. */
+  shippedNow?: boolean;
+  bannedNow?: boolean;
   /** Days between signing up and answering. */
   tenureDays: number | null;
   /** Projects sent in for review before answering. */

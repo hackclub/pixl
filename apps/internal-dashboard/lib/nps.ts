@@ -14,7 +14,11 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
   const rows = await client`
     -- Read through to_jsonb so the page still loads before migration 0254 is applied.
     SELECT r.id, to_jsonb(r)->>'dismissed_at' AS dismissed_at, jsonb_exists(to_jsonb(r), 'dismissed_at') AS can_dismiss, r.wave, r.score, r.reason, r.fix_text, r.ratings, r.created_at,
-      u.display_name, u.slack_id,
+      u.display_name, u.slack_id, r.user_id,
+      EXISTS (SELECT 1 FROM projects p WHERE p.user_id = r.user_id AND p.banned_at IS NULL
+        AND coalesce(p.first_shipped_at, p.shipped_at) IS NOT NULL) AS shipped_now,
+      EXISTS (SELECT 1 FROM bans b WHERE b.user_id = r.user_id AND b.lifted_at IS NULL
+        AND (b.expires_at IS NULL OR b.expires_at > now())) AS banned_now,
       EXISTS (SELECT 1 FROM projects p WHERE p.user_id = r.user_id AND p.status = 'approved') AS has_approved,
       EXISTS (SELECT 1 FROM shop_orders o WHERE o.user_id = r.user_id AND o.status <> 'cancelled') AS has_order,
       (EXISTS (SELECT 1 FROM admins a WHERE a.slack_id = u.slack_id)
@@ -89,6 +93,9 @@ export async function listNpsRows(client: typeof sql = sql): Promise<NpsRow[]> {
       isStaff: r.is_staff === true,
       name: r.display_name ? String(r.display_name) : undefined,
       slackId: r.slack_id ? String(r.slack_id) : undefined,
+      playerId: String(r.user_id),
+      shippedNow: r.shipped_now === true,
+      bannedNow: r.banned_now === true,
       tenureDays: num(r.tenure_days),
       shipped: num(r.shipped) ?? 0,
       approvedHours: num(r.approved_hours) ?? 0,

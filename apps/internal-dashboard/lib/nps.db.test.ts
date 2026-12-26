@@ -21,6 +21,7 @@ suite("NPS rows with experience facts", () => {
       create table admins (slack_id text);
       create table fulfillers (slack_user_id text);
       create table helpers (slack_user_id text);
+      create table bans (user_id uuid, expires_at timestamptz, lifted_at timestamptz);
       create table projects (id bigint primary key, user_id uuid, status text, approved_hours real,
         hackatime_seconds int not null default 0, shipped_at timestamptz, first_shipped_at timestamptz,
         rejected_at timestamptz, banned_at timestamptz);
@@ -72,6 +73,19 @@ suite("NPS rows with experience facts", () => {
     expect(a.tickets).toBe(1);
     expect(a.tenureDays).toBeCloseTo(61, 0);
     expect(a.isStaff).toBe(false);
+  });
+
+  test("raffle facts are judged today, not at answer time", async () => {
+    const before = await listNpsRows(db);
+    const b = before.find((r) => r.score === 10)!;
+    // B's only project was banned after they answered: no longer counts.
+    expect(b.shippedNow).toBe(false);
+    expect(before.find((r) => r.score === 4)!.shippedNow).toBe(true);
+    expect(b.bannedNow).toBe(false);
+    await db.unsafe(`insert into bans values ('${B}', null, null)`);
+    expect((await listNpsRows(db)).find((r) => r.score === 10)!.bannedNow).toBe(true);
+    await db.unsafe("update bans set lifted_at = now()");
+    expect((await listNpsRows(db)).find((r) => r.score === 10)!.bannedNow).toBe(false);
   });
 
   test("dismissing flags an answer once, and restoring undoes it", async () => {

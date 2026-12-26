@@ -1,0 +1,156 @@
+/* Motion for the export tiles and the raffle on /nps. Same springs as
+   _ui/motion.css, transform and opacity only, all off under reduced motion. */
+
+.nps-exports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.nps-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  animation: hc-rise 380ms var(--hc-out) backwards;
+  animation-delay: calc(var(--i, 0) * 55ms);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 220ms var(--hc-spring);
+}
+.nps-export:hover,
+.nps-export:focus-within {
+  transform: translateX(3px);
+  border-color: var(--border-strong);
+  background: var(--sunken);
+}
+.nps-export-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--sunken);
+  transition: transform 260ms var(--hc-spring);
+}
+.nps-export:hover .nps-export-icon { transform: rotate(-8deg) scale(1.1); }
+
+/* Re-keyed content (Copy -> Copied, pool size) pops in. */
+.nps-swap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  animation: hc-pop 260ms var(--hc-spring);
+}
+
+.nps-stage {
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  text-align: center;
+  border: 2px dashed var(--border-strong);
+  border-radius: 16px;
+  transition: border-color 200ms ease, box-shadow 300ms ease;
+}
+.nps-stage[data-state="spinning"] {
+  border-color: var(--hc-cyan);
+  animation: nps-pulse 700ms ease-in-out infinite alternate;
+}
+.nps-stage[data-state="won"] {
+  border-style: solid;
+  border-color: var(--hc-yellow);
+  box-shadow: 0 0 36px -12px var(--hc-yellow);
+}
+@keyframes nps-pulse {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hc-cyan) 0%, transparent); }
+  to { box-shadow: 0 0 28px -6px var(--hc-cyan); }
+}
+
+.nps-idle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.nps-dice { animation: nps-float 2.4s ease-in-out infinite alternate; }
+@keyframes nps-float {
+  from { transform: translateY(3px) rotate(-6deg); }
+  to { transform: translateY(-5px) rotate(6deg); }
+}
+
+.nps-reel { overflow: hidden; width: 100%; }
+.nps-reel-name {
+  display: block;
+  font-size: 30px;
+  font-weight: 800;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  animation: nps-reel-in 110ms var(--hc-out);
+}
+@keyframes nps-reel-in {
+  from { transform: translateY(-70%); opacity: 0.2; }
+  to { transform: none; opacity: 1; }
+}
+
+.nps-winner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  animation: nps-win 560ms var(--hc-spring);
+}
+@keyframes nps-win {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+.nps-winner > * { animation: hc-rise 340ms var(--hc-out) backwards; animation-delay: 140ms; }
+.nps-winner > :nth-child(n + 4) { animation-delay: 240ms; }
+.nps-winner > .nps-winner-icon {
+  color: var(--hc-yellow);
+  animation: nps-trophy 700ms var(--hc-spring) 80ms backwards;
+}
+@keyframes nps-trophy {
+  from { opacity: 0; transform: translateY(-18px) rotate(-25deg) scale(0.4); }
+  to { opacity: 1; transform: none; }
+}
+.nps-quote {
+  margin: 0;
+  max-width: 60ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nps-spin { animation: nps-spin 800ms linear infinite; }
+@keyframes nps-spin { to { transform: rotate(360deg); } }
+
+.nps-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.nps-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  animation: hc-rise 300ms var(--hc-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nps-export, .nps-export-icon, .nps-swap, .nps-stage, .nps-dice, .nps-reel-name,
+  .nps-winner, .nps-winner > *, .nps-winner > .nps-winner-icon, .nps-spin, .nps-history li {
+    animation: none !important;
+    transition: none !important;
+  }
+  .nps-export:hover, .nps-export:focus-within, .nps-export:hover .nps-export-icon { transform: none; }
+}
