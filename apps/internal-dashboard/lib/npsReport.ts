@@ -1,10 +1,11 @@
-// The designed NPS report: one self-contained HTML file that looks like the
-// dashboard's NPS page, animates on screen and prints cleanly to PDF. It is
-// for handing to organizers of other programs, so it carries no names. Written
-// answers appear as players typed them; every data string goes through esc().
-// The only thing it fetches is the dashboard's font from Hack Club's asset CDN.
+// The HTML version of each NPS export: a self-contained file that looks like
+// the dashboard's NPS page, animates on screen and prints cleanly to PDF. Only
+// answersHtml carries names; the rest can be handed to organizers of other
+// programs. Written answers appear as players typed them; every data string
+// goes through esc(). The only thing fetched is the font from Hack Club's CDN.
 import {
   BAND_GROUPS,
+  NPS_AREAS,
   averageRatings,
   bucketProfiles,
   bucketShares,
@@ -23,8 +24,9 @@ import {
 
 // The only script in the file. next.config.ts allows exactly this one by hash
 // on the report URL (lib/securityWiring.test.ts keeps the two in step). It
-// prints, and lets charts further down grow when they scroll into view.
-export const REPORT_SCRIPT = `document.getElementById("save").addEventListener("click",function(){window.print()});
+// opens the print dialog for the dashboard's PDF link (#print), and lets
+// charts further down grow when they scroll into view.
+export const REPORT_SCRIPT = `if(location.hash==="#print")document.fonts.ready.then(function(){window.print()});
 if("IntersectionObserver" in window&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
 var seen=new IntersectionObserver(function(entries){entries.forEach(function(e){if(!e.isIntersecting)return;e.target.classList.replace("wait","go");seen.unobserve(e.target)})},{rootMargin:"0px 0px -60px 0px"});
 document.querySelectorAll("section").forEach(function(el){if(el.getBoundingClientRect().top<innerHeight-60){el.classList.add("go")}else{el.classList.add("wait");seen.observe(el)}})}`;
@@ -133,11 +135,7 @@ function answers(rows: NpsRow[]): string {
       if (written.length === 0) return "";
       const items = written
         .slice(0, QUOTES_PER_GROUP)
-        .map((r) => {
-          const reason = r.reason.trim() && `<p>${esc(r.reason.trim())}</p>`;
-          const idea = r.fixText.trim() && `<p><small>Idea for next time: </small>${esc(r.fixText.trim())}</p>`;
-          return `<li><span class="badge ${bucket}">${r.score} / 10</span>${reason}${idea}</li>`;
-        })
+        .map((r) => `<li>${badge(r.score)}${words(r)}</li>`)
         .join("");
       const more = written.length - QUOTES_PER_GROUP;
       return `<h3>${LABEL[bucket]}</h3><ul class="answers">${items}</ul>${more > 0 ? caption(`${more} more not shown.`) : ""}`;
@@ -157,10 +155,6 @@ body{background:var(--bg);color:var(--text);font:15px/1.5 "Phantom Sans",system-
 .topbar{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(180%) blur(16px);border-bottom:1px solid var(--border)}
 .topbar div{max-width:1100px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:8px;font-weight:700}
 .topbar img{width:24px;height:28px}
-button{margin-left:auto;font:700 14px var(--mono);cursor:pointer;background:var(--red);color:#ffffff;border:1px solid transparent;border-radius:6px;padding:7px 14px;transition:filter .12s,transform .2s var(--spring),box-shadow .2s}
-button:hover{transform:translateY(-1px);box-shadow:0 6px 16px -10px var(--text)}
-button:active{transform:scale(.96)}
-button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 main{max-width:1100px;margin:0 auto;padding:32px 24px 64px;display:flex;flex-direction:column;gap:24px}
 h1{font-size:26px;line-height:1.15;letter-spacing:-.009em}
 h2{font-size:16px;line-height:1.2;margin-bottom:14px}
@@ -245,79 +239,154 @@ section,.stat{break-inside:avoid}
 section.long{break-inside:auto}
 .pair{grid-template-columns:1fr 1fr;gap:14px}
 .pair .row{grid-template-columns:5rem 1fr 4.5rem}
-button{display:none}
 }`;
 
-export function reportHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+const ABOUT = "Pixl is a Hack Club You Ship, We Ship program built around a pixel-art multiplayer game.";
+
+// The shell every export shares. With no answers there is nothing to lay out,
+// so body() is only called when there is something to show.
+function htmlDoc(title: string, intro: string[], rows: NpsRow[], scope: string, now: Date, body: () => string): string {
   const day = now.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
-  const score = npsScore(rows);
-  let body: string;
-
-  if (score === null) {
-    body = card("No answers yet", `<p>Nobody has answered for ${esc(scope)}, so there is nothing to report.</p>`);
-  } else {
-    const shares = bucketShares(rows);
-    const average = (rows.reduce((s, r) => s + r.score, 0) / rows.length).toFixed(1);
-    const written = commentRate(rows);
-    const withTicket = Math.round((rows.filter((r) => r.tickets > 0).length / rows.length) * 100);
-    const months = waveTrend(rows);
-    const tone = score >= 30 ? "success" : score >= 0 ? "warning" : "danger";
-
-    const headline = [
-      stat("NPS", signed(score), "Happy players minus unhappy ones. Goes from -100 to +100.", tone),
-      stat("Answers", rows.length, "Survey answers counted"),
-      stat("Average score", average, "Out of 10"),
-      stat("Happy players", `${shares.pct.promoters}%`, plural(shares.promoters, "answer"), "success"),
-      stat("Unhappy players", `${shares.pct.detractors}%`, plural(shares.detractors, "answer"), "danger"),
-    ].join("");
-    const context = [
-      stat("Hours shipped", withUnit(roundedMedian(rows.map((r) => r.hackatimeHours)), "h"), "Typical hours logged on Hackatime before answering"),
-      stat("Review wait", withUnit(roundedMedian(rows.map((r) => r.avgReviewWaitHours)), "h"), "Typical wait from shipping to the first review"),
-      stat("Delivery time", withUnit(roundedMedian(rows.map((r) => r.avgFulfilDays)), "d"), "Typical days from order to delivery"),
-      stat("Opened a ticket", `${withTicket}%`, "Players who opened a help ticket before answering"),
-      stat("Wrote something", written === null ? "-" : `${written}%`, "Players who wrote a reason or an idea"),
-    ].join("");
-    // A chart nobody falls into says nothing to an outside reader.
-    const bands = BAND_GROUPS.map((g) => ({ title: g.title.toLowerCase(), results: npsByBand(rows, g) }))
-      .filter((g) => g.results.some((b) => b.n > 0))
-      .map((g) => card(`NPS by ${esc(g.title)}`, swing(g.results)))
-      .join("");
-    const said = answers(rows);
-    const groups = groupTable(rows);
-
-    body = [
-      `<dl class="stats">${headline}</dl>`,
-      `<dl class="stats">${context}</dl>`,
-      card("What stands out", standsOut(rows)),
-      card("Happy, neutral and unhappy", shareBar(rows)),
-      card("How people scored", columns(rows)),
-      card("Rating by area", ratingBars(rows)),
-      card("NPS by group", groups && groups + caption("A player can be in more than one group. With under 5 answers the number jumps around.")),
-      `<div class="pair">${bands}</div>`,
-      months.length > 1 ? card("NPS by month", swing(months.map((m) => ({ label: m.wave, n: m.n, nps: m.nps })))) : "",
-      said && `<section class="long"><h2>What players wrote</h2>${said}</section>`,
-    ].join("\n");
-  }
-
+  const when = `${esc(scope === "all time" ? "All months" : scope)}, made on ${esc(day)}.`;
+  const content = rows.length ? body() : card("No answers yet", `<p>Nobody has answered for ${esc(scope)}, so there is nothing to show.</p>`);
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Pixl NPS report, ${esc(scope)}</title>
+<title>Pixl ${title}, ${esc(scope)}</title>
 <style>${CSS}</style>
 </head>
 <body>
-<header class="topbar"><div><img src="${LOGO}" alt="">Pixl<button id="save" type="button">Save as PDF</button></div></header>
+<header class="topbar"><div><img src="${LOGO}" alt="">Pixl</div></header>
 <main>
-<div class="intro"><h1>NPS report</h1>
-<p>What players said in the survey. ${esc(scope === "all time" ? "All months" : scope)}, made on ${esc(day)}.</p>
-<p>Pixl is a Hack Club You Ship, We Ship program built around a pixel-art multiplayer game. This report is shared with program organizers, so please don't post it publicly. It has no names; written answers appear as players typed them.</p></div>
-${body}
+<div class="intro"><h1>${title}</h1>${[when, ...intro].map((p) => `<p>${p}</p>`).join("")}</div>
+${content}
 </main>
 <script>${REPORT_SCRIPT}</script>
 </body>
 </html>
 `;
+}
+
+const average = (rows: NpsRow[]) => (rows.reduce((s, r) => s + r.score, 0) / rows.length).toFixed(1);
+
+function headline(rows: NpsRow[]): string {
+  const score = npsScore(rows)!;
+  const shares = bucketShares(rows);
+  const tone = score >= 30 ? "success" : score >= 0 ? "warning" : "danger";
+  const tiles = [
+    stat("NPS", signed(score), "Happy players minus unhappy ones. Goes from -100 to +100.", tone),
+    stat("Answers", rows.length, "Survey answers counted"),
+    stat("Average score", average(rows), "Out of 10"),
+    stat("Happy players", `${shares.pct.promoters}%`, plural(shares.promoters, "answer"), "success"),
+    stat("Unhappy players", `${shares.pct.detractors}%`, plural(shares.detractors, "answer"), "danger"),
+  ].join("");
+  return `<dl class="stats">${tiles}</dl>`;
+}
+
+function statSections(rows: NpsRow[]): string {
+  const written = commentRate(rows);
+  const withTicket = Math.round((rows.filter((r) => r.tickets > 0).length / rows.length) * 100);
+  const months = waveTrend(rows);
+  const context = [
+    stat("Hours shipped", withUnit(roundedMedian(rows.map((r) => r.hackatimeHours)), "h"), "Typical hours logged on Hackatime before answering"),
+    stat("Review wait", withUnit(roundedMedian(rows.map((r) => r.avgReviewWaitHours)), "h"), "Typical wait from shipping to the first review"),
+    stat("Delivery time", withUnit(roundedMedian(rows.map((r) => r.avgFulfilDays)), "d"), "Typical days from order to delivery"),
+    stat("Opened a ticket", `${withTicket}%`, "Players who opened a help ticket before answering"),
+    stat("Wrote something", written === null ? "-" : `${written}%`, "Players who wrote a reason or an idea"),
+  ].join("");
+  // A chart nobody falls into says nothing to an outside reader.
+  const bands = BAND_GROUPS.map((g) => ({ title: g.title.toLowerCase(), results: npsByBand(rows, g) }))
+    .filter((g) => g.results.some((b) => b.n > 0))
+    .map((g) => card(`NPS by ${esc(g.title)}`, swing(g.results)))
+    .join("");
+  const groups = groupTable(rows);
+  return [
+    headline(rows),
+    `<dl class="stats">${context}</dl>`,
+    card("What stands out", standsOut(rows)),
+    card("Happy, neutral and unhappy", shareBar(rows)),
+    card("How people scored", columns(rows)),
+    card("Rating by area", ratingBars(rows)),
+    card("NPS by group", groups && groups + caption("A player can be in more than one group. With under 5 answers the number jumps around.")),
+    `<div class="pair">${bands}</div>`,
+    months.length > 1 ? card("NPS by month", swing(months.map((m) => ({ label: m.wave, n: m.n, nps: m.nps })))) : "",
+  ].join("\n");
+}
+
+const longCard = (title: string, body: string) => `<section class="long"><h2>${title}</h2>${body}</section>`;
+
+const words = (r: NpsRow) => {
+  const reason = r.reason.trim() && `<p>${esc(r.reason.trim())}</p>`;
+  const idea = r.fixText.trim() && `<p><small>Idea for next time: </small>${esc(r.fixText.trim())}</p>`;
+  return reason + idea;
+};
+
+const badge = (score: number) => `<span class="badge ${npsBucket(score)}">${score} / 10</span>`;
+
+const NO_NAMES = "It has no names; written answers appear as players typed them.";
+const SHARED = `This is shared with program organizers, so please don't post it publicly. ${NO_NAMES}`;
+
+export function reportHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS report", [ABOUT, SHARED], rows, scope, now, () => {
+    const said = answers(rows);
+    return statSections(rows) + (said && longCard("What players wrote", said));
+  });
+}
+
+export function statsHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS stats", [ABOUT, "Numbers only, no names and nothing players wrote."], rows, scope, now, () => statSections(rows));
+}
+
+export function summaryHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS summary", [ABOUT], rows, scope, now, () =>
+    [headline(rows), card("Happy, neutral and unhappy", shareBar(rows)), card("Rating by area", ratingBars(rows))].join("\n"),
+  );
+}
+
+export function scoresHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS scores", [ABOUT, "Every score, without names or written answers."], rows, scope, now, () => {
+    const head = ["Date", "Score", ...NPS_AREAS.map((a) => a.label)].map((h) => `<th>${esc(h)}</th>`).join("");
+    const body = rows
+      .map((r) => {
+        const ratings = NPS_AREAS.map((a) => `<td class="mono">${esc(r.ratings[a.key] ?? "-")}</td>`).join("");
+        return `<tr><td class="mono">${esc(r.createdAt.slice(0, 10))}</td><td>${badge(r.score)}</td>${ratings}</tr>`;
+      })
+      .join("");
+    return longCard("Every score", `<div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${caption("Area ratings are out of 5 and optional.")}`);
+  });
+}
+
+export function commentsHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS written feedback", [ABOUT, `Lowest scores first. ${NO_NAMES}`], rows, scope, now, () => {
+    const items = rows
+      .filter((r) => r.reason.trim() || r.fixText.trim())
+      .sort((a, b) => a.score - b.score)
+      .map((r) => `<li>${badge(r.score)}${words(r)}</li>`)
+      .join("");
+    return items ? longCard("What players wrote", `<ul class="answers">${items}</ul>`) : card("Nothing written yet", "<p>Nobody has written a reason or an idea.</p>");
+  });
+}
+
+// The one export with names. It stays inside Pixl staff.
+export function answersHtml(rows: NpsRow[], scope: string, now: Date = new Date()): string {
+  return htmlDoc("NPS answers", ["Every answer with names and Slack IDs. For Pixl staff only, don't pass it on."], rows, scope, now, () => {
+    const items = rows
+      .map((r) => {
+        const who = `<b>${esc(r.name ?? "Unknown player")}</b> <small class="mono">${esc(r.slackId ?? "")}</small> <small>${esc(r.createdAt.slice(0, 10))}</small>`;
+        const ratings = NPS_AREAS.filter((a) => r.ratings[a.key] !== undefined).map((a) => `${esc(a.label)} ${esc(r.ratings[a.key])}/5`);
+        const activity = [
+          `${plural(r.shipped, "project")} shipped`,
+          `${Math.round(r.hackatimeHours * 10) / 10}h on Hackatime`,
+          plural(r.orders, "shop order"),
+          plural(r.tickets, "help ticket"),
+          ...(r.isStaff ? ["staff"] : []),
+        ];
+        return `<li>${badge(r.score)} ${who}${words(r)}<p><small>${[...ratings, ...activity].join(", ")}</small></p></li>`;
+      })
+      .join("");
+    return longCard("Every answer", `<ul class="answers">${items}</ul>`);
+  });
 }

@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 // The downloads on /nps. Owner-only because some files carry names next to
 // answers. The kind is part of the path, so the audit row says which file left.
 // ?wave=2026-12 narrows it to one month; dismissed answers are never included.
-// The report opens in the browser with ?view=1.
+// The HTML versions open in the browser with ?view=1.
 export const GET = guardedRoute<{ params: Promise<{ kind: string }> }>(
   "api.nps.export",
   "owner",
@@ -26,8 +26,8 @@ export const GET = guardedRoute<{ params: Promise<{ kind: string }> }>(
     return new NextResponse(spec.build(rows, wave ?? "all time"), {
       headers: {
         "Content-Type": `${spec.type}; charset=utf-8`,
-        // Only the report may open in the browser; the rest always download.
-        "Content-Disposition": `${kind === "report" && query.get("view") === "1" ? "inline" : "attachment"}; filename="${name}"`,
+        // Only our own escaped HTML may open in the browser; the rest always download.
+        "Content-Disposition": `${spec.ext === "html" && query.get("view") === "1" ? "inline" : "attachment"}; filename="${name}"`,
         "Cache-Control": "no-store",
       },
     });

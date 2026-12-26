@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import type { NpsRow } from "./npsMath";
-import { REPORT_SCRIPT, reportHtml } from "./npsReport";
+import { REPORT_SCRIPT, answersHtml, commentsHtml, reportHtml, scoresHtml, statsHtml, summaryHtml } from "./npsReport";
 
 function row(score: number, extra: Partial<NpsRow> = {}): NpsRow {
   return {
@@ -30,6 +30,10 @@ describe("reportHtml", () => {
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(count(html, "<script>")).toBe(1);
     expect(html).toContain(`<script>${REPORT_SCRIPT}</script>`);
+  });
+
+  test("has no controls of its own, it is a document to hand over", () => {
+    expect(html).not.toContain("<button");
   });
 
   test("carries no names", () => {
@@ -67,5 +71,32 @@ describe("reportHtml", () => {
     const empty = reportHtml([], "2026-12", now);
     expect(empty).toContain("No answers yet");
     expect(empty).not.toContain("NaN");
+  });
+});
+
+describe("the other HTML exports", () => {
+  const rows = [row(3, { name: "Ann <b>Example</b>", slackId: "UANN", reason: "slow <img src=x>", ratings: { shop: 2 } })];
+
+  test("only the answers file carries names, escaped", () => {
+    const answers = answersHtml(rows, "all time", now);
+    expect(answers).toContain("Ann &lt;b&gt;Example&lt;/b&gt;");
+    expect(answers).toContain("UANN");
+    for (const build of [statsHtml, scoresHtml, commentsHtml, summaryHtml]) {
+      const html = build(rows, "all time", now);
+      expect(html).not.toContain("Ann");
+      expect(html).not.toContain("UANN");
+      expect(html).not.toContain("<img src=x");
+    }
+  });
+
+  test("stats, scores and summary leave out what players wrote", () => {
+    for (const build of [statsHtml, scoresHtml, summaryHtml]) expect(build(rows, "all time", now)).not.toContain("slow");
+    expect(commentsHtml(rows, "all time", now)).toContain("slow &lt;img src=x&gt;");
+  });
+
+  test("all say so when there are no answers", () => {
+    for (const build of [answersHtml, statsHtml, scoresHtml, commentsHtml, summaryHtml]) {
+      expect(build([], "2026-12", now)).toContain("No answers yet");
+    }
   });
 });

@@ -5,31 +5,34 @@ import Icon from "@/app/_ui/Icon";
 import { buttonClass } from "@/app/_ui/ui";
 import type { ExportKind } from "@/lib/npsExport";
 
-const TILES: { glyph: string; title: string; text: string; downloads: { kind: ExportKind; label: string }[]; copy?: ExportKind; open?: ExportKind }[] = [
+const TILES: { glyph: string; title: string; text: string; downloads: { kind: ExportKind; label: string }[]; copy?: ExportKind; page: ExportKind }[] = [
   {
     glyph: "photo",
     title: "Designed report",
-    text: "Looks like this page, no names. Open it, then Save as PDF.",
-    downloads: [{ kind: "report", label: "HTML" }],
-    open: "report",
+    text: "Looks like this page, no names. For organizers of other programs.",
+    downloads: [],
+    page: "page-report",
   },
   {
     glyph: "list-bulleted",
     title: "All answers",
     text: "Every answer with name, Slack ID, ratings and what the player had done.",
     downloads: [{ kind: "answers-csv", label: "CSV" }, { kind: "answers-json", label: "JSON" }],
+    page: "page-answers",
   },
   {
     glyph: "pie-chart",
     title: "Stats",
     text: "NPS, shares, score counts, ratings by area, groups and months.",
     downloads: [{ kind: "stats-csv", label: "CSV" }],
+    page: "page-stats",
   },
   {
     glyph: "private",
     title: "Scores only",
     text: "Date, score and ratings. No names, no written answers.",
     downloads: [{ kind: "scores-csv", label: "CSV" }],
+    page: "page-scores",
   },
   {
     glyph: "message",
@@ -37,6 +40,7 @@ const TILES: { glyph: string; title: string; text: string; downloads: { kind: Ex
     text: "Reasons and ideas, lowest scores first. No names.",
     downloads: [{ kind: "comments", label: "Markdown" }],
     copy: "comments",
+    page: "page-comments",
   },
   {
     glyph: "slack",
@@ -44,6 +48,7 @@ const TILES: { glyph: string; title: string; text: string; downloads: { kind: Ex
     text: "A few lines ready to paste into Slack.",
     downloads: [{ kind: "summary", label: "Markdown" }],
     copy: "summary",
+    page: "page-summary",
   },
 ];
 
@@ -98,12 +103,6 @@ export function ExportPanel({ wave }: { wave: string | null }) {
             <p className="hc-caption m-0 text-xs">{t.text}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {t.open && (
-              <a className={buttonClass("primary", "sm")} href={`${href(t.open)}${wave ? "&" : "?"}view=1`} target="_blank" rel="noopener">
-                <Icon glyph="external" size={16} />
-                Open
-              </a>
-            )}
             {t.copy && <CopyButton href={href(t.copy)} />}
             {t.downloads.map((d) => (
               <a key={d.kind} className={buttonClass("outline", "sm")} href={href(d.kind)} download>
@@ -111,6 +110,20 @@ export function ExportPanel({ wave }: { wave: string | null }) {
                 {d.label}
               </a>
             ))}
+            {/* PDF opens the page with the print dialog up. */}
+            <a
+              className={buttonClass(t.page === "page-report" ? "primary" : "outline", "sm")}
+              href={`${href(t.page)}${wave ? "&" : "?"}view=1#print`}
+              target="_blank"
+              rel="noopener"
+            >
+              <Icon glyph="external" size={16} />
+              PDF
+            </a>
+            <a className={buttonClass("outline", "sm")} href={href(t.page)} download>
+              <Icon glyph="download" size={16} />
+              HTML
+            </a>
           </div>
         </li>
       ))}

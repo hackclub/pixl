@@ -364,11 +364,11 @@ describe("routes", () => {
   });
 });
 
-describe("NPS report", () => {
+describe("NPS HTML exports", () => {
   test("its own CSP allows only the logo, the Hack Club font and the report script", () => {
     const config = src("next.config.ts");
     const global = config.indexOf('source: "/:path*"');
-    const report = config.indexOf('source: "/api/nps/export/report"');
+    const report = config.indexOf('source: "/api/nps/export/page-:name"');
     expect(report).toBeGreaterThan(global);
     const hash = createHash("sha256").update(REPORT_SCRIPT).digest("base64");
     const csp = config.slice(report, config.indexOf("source:", report + 10));

@@ -1,7 +1,7 @@
 // Files made from NPS answers. Pure: callers pass rows already narrowed to the
 // month they want, with dismissed answers removed.
 import { csvCell } from "./csv";
-import { reportHtml } from "./npsReport";
+import { answersHtml, commentsHtml, reportHtml, scoresHtml, statsHtml, summaryHtml } from "./npsReport";
 import {
   BAND_GROUPS,
   NPS_AREAS,
@@ -127,13 +127,20 @@ export function commentsMarkdown(rows: NpsRow[], scope: string): string {
 }
 
 export const EXPORT_KINDS = {
-  report: { file: "report", ext: "html", type: "text/html", build: reportHtml },
   "answers-csv": { file: "answers", ext: "csv", type: "text/csv", build: answersCsv },
   "answers-json": { file: "answers", ext: "json", type: "application/json", build: answersJson },
   "scores-csv": { file: "scores", ext: "csv", type: "text/csv", build: scoresCsv },
   "stats-csv": { file: "stats", ext: "csv", type: "text/csv", build: statsCsv },
   summary: { file: "summary", ext: "md", type: "text/markdown", build: summaryMarkdown },
   comments: { file: "feedback", ext: "md", type: "text/markdown", build: commentsMarkdown },
+  // The HTML versions share the "page-" prefix: next.config.ts gives that path
+  // its own strict CSP.
+  "page-report": { file: "report", ext: "html", type: "text/html", build: reportHtml },
+  "page-answers": { file: "answers", ext: "html", type: "text/html", build: answersHtml },
+  "page-stats": { file: "stats", ext: "html", type: "text/html", build: statsHtml },
+  "page-scores": { file: "scores", ext: "html", type: "text/html", build: scoresHtml },
+  "page-comments": { file: "feedback", ext: "html", type: "text/html", build: commentsHtml },
+  "page-summary": { file: "summary", ext: "html", type: "text/html", build: summaryHtml },
 } satisfies Record<string, { file: string; ext: string; type: string; build: (rows: NpsRow[], scope: string) => string }>;
 
 export type ExportKind = keyof typeof EXPORT_KINDS;
