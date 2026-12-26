@@ -151,6 +151,12 @@ export function isWave(value: unknown): value is string {
 
 // --- Experience vs score --------------------------------------------------
 
+/** Median of the values that exist, to one decimal. */
+export function roundedMedian(values: (number | null)[]): number | null {
+  const m = median(values.filter((v): v is number => v !== null));
+  return m === null ? null : Math.round(m * 10) / 10;
+}
+
 export function median(values: number[]): number | null {
   const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
   if (v.length === 0) return null;

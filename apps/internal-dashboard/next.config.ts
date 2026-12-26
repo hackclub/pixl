@@ -60,6 +60,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The NPS report prints player-typed text as HTML on this origin. It
+        // is escaped, and on top of that this policy lets only the Hack Club font load and
+        // only the report's own script run, pinned by hash against
+        // REPORT_SCRIPT in lib/npsReport.ts (lib/securityWiring.test.ts).
+        source: "/api/nps/export/report",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-LGcv2qeL+bMTBLwTjB2tux6PbMkYsXVoXoQCRvIudRI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
+        ],
+      },
+      {
         // Must come AFTER the "/:path*" entry above: when two config headers
         // set the same key for a path, the last one wins. This entry is the
         // ONLY Content-Security-Policy the consent route ever sends (Next

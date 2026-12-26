@@ -5,7 +5,14 @@ import Icon from "@/app/_ui/Icon";
 import { buttonClass } from "@/app/_ui/ui";
 import type { ExportKind } from "@/lib/npsExport";
 
-const TILES: { glyph: string; title: string; text: string; downloads: { kind: ExportKind; label: string }[]; copy?: ExportKind }[] = [
+const TILES: { glyph: string; title: string; text: string; downloads: { kind: ExportKind; label: string }[]; copy?: ExportKind; open?: ExportKind }[] = [
+  {
+    glyph: "photo",
+    title: "Designed report",
+    text: "Looks like this page, no names. Open it, then Save as PDF.",
+    downloads: [{ kind: "report", label: "HTML" }],
+    open: "report",
+  },
   {
     glyph: "list-bulleted",
     title: "All answers",
@@ -91,6 +98,12 @@ export function ExportPanel({ wave }: { wave: string | null }) {
             <p className="hc-caption m-0 text-xs">{t.text}</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {t.open && (
+              <a className={buttonClass("primary", "sm")} href={`${href(t.open)}${wave ? "&" : "?"}view=1`} target="_blank" rel="noopener">
+                <Icon glyph="external" size={16} />
+                Open
+              </a>
+            )}
             {t.copy && <CopyButton href={href(t.copy)} />}
             {t.downloads.map((d) => (
               <a key={d.kind} className={buttonClass("outline", "sm")} href={href(d.kind)} download>

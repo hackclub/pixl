@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { REDIRECT_FORM_ACTION_SOURCES } from "./mcp/oauth";
+import { REPORT_SCRIPT } from "./npsReport";
 
 // Source-level pins for fixes whose logic lives in tested pure helpers but
 // whose protection depends on the page/action actually calling them. Each one
@@ -359,5 +361,17 @@ describe("routes", () => {
     const body = fnBody("app/actions.ts", "async function uploadShopImageFromUrl");
     expect(body).toContain("safeBinaryGet(");
     expect(body).not.toMatch(/await fetch\(/);
+  });
+});
+
+describe("NPS report", () => {
+  test("its own CSP allows only the logo, the Hack Club font and the report script", () => {
+    const config = src("next.config.ts");
+    const global = config.indexOf('source: "/:path*"');
+    const report = config.indexOf('source: "/api/nps/export/report"');
+    expect(report).toBeGreaterThan(global);
+    const hash = createHash("sha256").update(REPORT_SCRIPT).digest("base64");
+    const csp = config.slice(report, config.indexOf("source:", report + 10));
+    expect(csp).toContain(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-${hash}';`);
   });
 });

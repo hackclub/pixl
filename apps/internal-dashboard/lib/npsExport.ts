@@ -1,6 +1,7 @@
 // Files made from NPS answers. Pure: callers pass rows already narrowed to the
 // month they want, with dismissed answers removed.
 import { csvCell } from "./csv";
+import { reportHtml } from "./npsReport";
 import {
   BAND_GROUPS,
   NPS_AREAS,
@@ -126,6 +127,7 @@ export function commentsMarkdown(rows: NpsRow[], scope: string): string {
 }
 
 export const EXPORT_KINDS = {
+  report: { file: "report", ext: "html", type: "text/html", build: reportHtml },
   "answers-csv": { file: "answers", ext: "csv", type: "text/csv", build: answersCsv },
   "answers-json": { file: "answers", ext: "json", type: "application/json", build: answersJson },
   "scores-csv": { file: "scores", ext: "csv", type: "text/csv", build: scoresCsv },

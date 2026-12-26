@@ -6,13 +6,13 @@ import {
   bucketProfiles,
   bucketShares,
   commentRate,
-  median,
   npsByBand,
   weakestSegment,
   isWave,
   npsBucket,
   npsBySegment,
   npsScore,
+  roundedMedian,
   scoreDistribution,
   waveTrend,
 } from "@/lib/npsMath";
@@ -33,11 +33,6 @@ const ANSWERS_SHOWN = 500;
 const signed = (n: number | null) => (n === null ? "-" : n > 0 ? `+${n}` : String(n));
 
 const withUnit = (v: number | null, unit: string) => (v === null ? "-" : `${v}${unit}`);
-
-function medianOf(values: (number | null)[]): number | null {
-  const m = median(values.filter((v): v is number => v !== null));
-  return m === null ? null : Math.round(m * 10) / 10;
-}
 
 export default async function NpsPage({ searchParams }: { searchParams: Promise<{ wave?: string }> }) {
   await requirePage("owner");
@@ -88,9 +83,9 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
   const bands = BAND_GROUPS.map((g) => ({ ...g, results: npsByBand(rows, g) }));
   const weakest = weakestSegment(rows);
   const lowestArea = ratings.filter((a) => a.avg !== null).sort((a, b) => a.avg! - b.avg!)[0];
-  const medHours = medianOf(rows.map((r) => r.hackatimeHours));
-  const medWait = medianOf(rows.map((r) => r.avgReviewWaitHours));
-  const medFulfil = medianOf(rows.map((r) => r.avgFulfilDays));
+  const medHours = roundedMedian(rows.map((r) => r.hackatimeHours));
+  const medWait = roundedMedian(rows.map((r) => r.avgReviewWaitHours));
+  const medFulfil = roundedMedian(rows.map((r) => r.avgFulfilDays));
   const withTicket = rows.length ? Math.round((rows.filter((r) => r.tickets > 0).length / rows.length) * 100) : 0;
   const written = commentRate(rows);
   const waveParam = active === "all" ? null : active;
