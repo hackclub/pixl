@@ -6,19 +6,23 @@ import {
   bucketProfiles,
   bucketShares,
   commentRate,
-  median,
   npsByBand,
   weakestSegment,
   isWave,
   npsBucket,
   npsBySegment,
   npsScore,
+  roundedMedian,
   scoreDistribution,
   waveTrend,
 } from "@/lib/npsMath";
+import { rafflePool } from "@/lib/npsRaffle";
 import { ActionButton, Badge, Card, CardHeader, EmptyState, LinkTabs, Muted, PageHeader, Stat, StatGrid, Table, formatDate } from "@/app/_ui/ui";
 import { BandBars, RatingBars, ScoreColumns, ShareBar, TrendBars } from "./NpsCharts";
+import { ExportPanel } from "./ExportPanel";
+import { RafflePicker } from "./RafflePicker";
 import { toggleNpsDismissed } from "./actions";
+import "./nps.css";
 
 export const dynamic = "force-dynamic";
 
@@ -29,11 +33,6 @@ const ANSWERS_SHOWN = 500;
 const signed = (n: number | null) => (n === null ? "-" : n > 0 ? `+${n}` : String(n));
 
 const withUnit = (v: number | null, unit: string) => (v === null ? "-" : `${v}${unit}`);
-
-function medianOf(values: (number | null)[]): number | null {
-  const m = median(values.filter((v): v is number => v !== null));
-  return m === null ? null : Math.round(m * 10) / 10;
-}
 
 export default async function NpsPage({ searchParams }: { searchParams: Promise<{ wave?: string }> }) {
   await requirePage("owner");
@@ -84,11 +83,19 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
   const bands = BAND_GROUPS.map((g) => ({ ...g, results: npsByBand(rows, g) }));
   const weakest = weakestSegment(rows);
   const lowestArea = ratings.filter((a) => a.avg !== null).sort((a, b) => a.avg! - b.avg!)[0];
-  const medHours = medianOf(rows.map((r) => r.hackatimeHours));
-  const medWait = medianOf(rows.map((r) => r.avgReviewWaitHours));
-  const medFulfil = medianOf(rows.map((r) => r.avgFulfilDays));
+  const medHours = roundedMedian(rows.map((r) => r.hackatimeHours));
+  const medWait = roundedMedian(rows.map((r) => r.avgReviewWaitHours));
+  const medFulfil = roundedMedian(rows.map((r) => r.avgFulfilDays));
   const withTicket = rows.length ? Math.round((rows.filter((r) => r.tickets > 0).length / rows.length) * 100) : 0;
   const written = commentRate(rows);
+  const waveParam = active === "all" ? null : active;
+  const poolCount = (eligibleOnly: boolean, skipStaff: boolean) => rafflePool(rows, { eligibleOnly, skipStaff }).length;
+  const poolCounts = {
+    everyone: poolCount(false, false),
+    everyoneNoStaff: poolCount(false, true),
+    eligible: poolCount(true, false),
+    eligibleNoStaff: poolCount(true, true),
+  };
   const tone = score === null ? undefined : score >= 30 ? "success" : score >= 0 ? "warning" : "danger";
 
   return (
@@ -111,6 +118,21 @@ export default async function NpsPage({ searchParams }: { searchParams: Promise<
         <Stat label="Opened a ticket" value={`${withTicket}%`} icon="support" hint="Players who opened a help ticket before answering" />
         <Stat label="Wrote something" value={written === null ? "-" : `${written}%`} icon="message" hint="Players who wrote a reason or an idea" />
       </StatGrid>
+
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Card>
+          <CardHeader title="Pick someone at random" icon="party" />
+          {/* Keyed by month so a winner never carries over to another tab. */}
+          <RafflePicker key={active} wave={waveParam} counts={poolCounts} />
+        </Card>
+        <Card>
+          <CardHeader title="Export" icon="download" />
+          <p className="hc-caption mb-3 text-xs">
+            Covers {waveParam ?? "all months"}. Dismissed answers are left out.
+          </p>
+          <ExportPanel wave={waveParam} />
+        </Card>
+      </div>
 
       {(weakest || lowestArea) && (
         <Card>

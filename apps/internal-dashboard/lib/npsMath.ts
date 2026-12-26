@@ -26,6 +26,10 @@ export interface NpsRow {
   /** Who answered. Only the owner-only NPS page shows these. */
   name?: string;
   slackId?: string;
+  playerId?: string;
+  /** Raffle facts, judged today rather than at answer time. */
+  shippedNow?: boolean;
+  bannedNow?: boolean;
   /** Days between signing up and answering. */
   tenureDays: number | null;
   /** Projects sent in for review before answering. */
@@ -146,6 +150,12 @@ export function isWave(value: unknown): value is string {
 }
 
 // --- Experience vs score --------------------------------------------------
+
+/** Median of the values that exist, to one decimal. */
+export function roundedMedian(values: (number | null)[]): number | null {
+  const m = median(values.filter((v): v is number => v !== null));
+  return m === null ? null : Math.round(m * 10) / 10;
+}
 
 export function median(values: number[]): number | null {
   const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
