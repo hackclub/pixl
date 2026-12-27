@@ -17,6 +17,21 @@ You can also create **general projects** and submit them as well!
 
 You earn pixels from your hours and with those pixels, you can buy a ton of **crazy stuff** from our [huge shop](https://pixl.hackclub.com/shop)!
 
+## Results
+
+Numbers as of December 27, 2026.
+
+| | |
+|---|---|
+| Signups | 3,693 |
+| Projects approved | 361 |
+| Hours shipped | 5,415 |
+| NPS score | +49 (74 answers: 44 promoters, 22 passives, 8 detractors) |
+
+The NPS numbers, ratings and trend are on the [live stats page](https://dash.pixl.hackclub.com/api/nps/share/c57fffb46f11bf6d9e53ea8a4f6ee5a095e808e4ebdbc650d5494ed80c82c130). It shows numbers only, with no names and nothing players wrote.
+
+Sources: signups are accounts in the Pixl database, projects approved are the approvals in the Hack Club Unified Ships database, hours are the shipped hours in the YSWS Airtable (snapshot of December 23), and NPS comes from the survey at pixl.hackclub.com/nps with dismissed answers left out.
+
 ## Screenshots
 
 <div align="center">
