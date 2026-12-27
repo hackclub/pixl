@@ -70,6 +70,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The public share link serves the same report, so it gets the same
+        // strict policy (lib/securityWiring.test.ts pins both).
+        source: "/api/nps/share/:token",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-i8FuKOFZ47PzzFPz1RG16fWBT8Hqv+JkeE9qV/uZoOY='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
+        ],
+      },
+      {
         // Must come AFTER the "/:path*" entry above: when two config headers
         // set the same key for a path, the last one wins. This entry is the
         // ONLY Content-Security-Policy the consent route ever sends (Next

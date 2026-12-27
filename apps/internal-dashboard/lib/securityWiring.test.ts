@@ -374,4 +374,24 @@ describe("NPS HTML exports", () => {
     const csp = config.slice(report, config.indexOf("source:", report + 10));
     expect(csp).toContain(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-${hash}';`);
   });
+
+  test("the public share link serves only the report, with the same CSP and no auth bypass beyond its secret", () => {
+    const config = src("next.config.ts");
+    const hash = createHash("sha256").update(REPORT_SCRIPT).digest("base64");
+    const at = config.indexOf('source: "/api/nps/share/:token"');
+    expect(at).toBeGreaterThan(config.indexOf('source: "/:path*"'));
+    const csp = config.slice(at, config.indexOf("source:", at + 10));
+    expect(csp).toContain(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-${hash}';`);
+
+    const route = src("app/api/nps/share/[token]/route.ts");
+    expect(route).toContain("secretsEqual(token, expected)");
+    expect(route).toContain("expected.length < 32");
+    expect(route).toContain("reportHtml(");
+    // Only the name-free report: never an export that carries names.
+    expect(route).not.toContain("answersHtml");
+    expect(route).not.toContain("EXPORT_KINDS");
+    expect(route).toContain("!r.dismissed");
+    expect(route).toContain("no-store");
+    expect(route).toContain("noindex");
+  });
 });
