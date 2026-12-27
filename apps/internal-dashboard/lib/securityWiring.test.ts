@@ -384,9 +384,11 @@ describe("NPS HTML exports", () => {
     expect(csp).toContain(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src https://assets.hackclub.com; script-src 'sha256-${hash}';`);
 
     const route = src("app/api/nps/share/[token]/route.ts");
-    expect(route).toContain("secretsEqual(token, expected)");
-    expect(route).toContain("expected.length < 32");
-    expect(route).toContain("reportHtml(");
+    expect(route).toContain("secretsEqual(token, l.secret)");
+    expect(route).toContain("l.secret.length >= 32");
+    // Two links: the full report and the numbers-only stats page.
+    expect(route).toContain("build: reportHtml");
+    expect(route).toContain("build: statsHtml");
     // Only the name-free report: never an export that carries names.
     expect(route).not.toContain("answersHtml");
     expect(route).not.toContain("EXPORT_KINDS");
