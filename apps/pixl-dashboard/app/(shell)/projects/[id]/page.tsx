@@ -34,7 +34,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
 
   // Your own and collaborated projects get the full page; anyone else's
   // project gets the read-only public view (the same fields Explore shows).
-  const project = (await loadProjects()).find((p) => p.id === id);
+  const mine = await loadProjects();
+  // Without the list there is no telling whether this one is yours, and the
+  // public view would hide your own draft: show the retry page instead.
+  if (!mine && (await getToken())) throw new Error(`projects could not be loaded for project ${id}`);
+  const project = mine?.find((p) => p.id === id);
   if (!project) {
     // The endpoint is public. A session is optional: signed-in visitors also
     // get the player-facing review history; anonymous visitors get the rest of

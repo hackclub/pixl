@@ -73,6 +73,7 @@
   .mo-notice { animation: mo-rise 420ms var(--mo-out) backwards; }
   .mo-dialog { animation: mo-pop 220ms var(--mo-spring) backwards; }
   .mo-overlay { animation: mo-fade 200ms ease backwards; }
+  .mo-swap { animation: mo-fade 350ms ease-out backwards; }
   details[open] > :not(summary) { animation: mo-rise 260ms var(--mo-out); }
 
   /* Loading shimmer (app/(shell)/loading.tsx); waits a beat so a fast page never flashes it. */
@@ -91,7 +92,7 @@
      holding things invisible, so switch these off outright. */
   @media (prefers-reduced-motion: reduce) {
     .mo-progress, .mo-page > *, .mo-page > :only-child > *, .mo-stagger > *, .mo-badge, .mo-notice,
-    .mo-dialog, .mo-overlay, .mo-skeleton, .mo-bone::after, details[open] > :not(summary) {
+    .mo-dialog, .mo-overlay, .mo-swap, .mo-skeleton, .mo-bone::after, details[open] > :not(summary) {
       animation: none !important;
       transition: none !important;
     }

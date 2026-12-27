@@ -15,9 +15,9 @@ const AREAS: { key: Area; label: string }[] = [
   { key: "communication", label: "Communication (Slack, DMs, support)" },
 ];
 
-const scale = "block min-w-[38px] cursor-pointer border-2 border-stroke bg-panel-deep px-[10px] py-[9px] text-center font-bold tabular-nums text-ink";
+const scale = "block min-w-[38px] cursor-px border-2 border-stroke bg-panel-deep px-[10px] py-[9px] text-center font-bold tabular-nums text-ink";
 const scaleOn =
-  "peer-checked:border-gold peer-checked:bg-gold peer-checked:text-panel-deep peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-gold hover:border-dim";
+  "peer-checked:border-gold peer-checked:bg-gold peer-checked:text-btn-ink peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent hover:border-dim";
 
 function Choice({ name, value, checked, onChange }: { name: string; value: number; checked: boolean; onChange: () => void }) {
   return (
@@ -50,7 +50,13 @@ export function NpsForm() {
   if (done) return <Notice tone="good">Thanks for the feedback, it really helps us improve Pixl.</Notice>;
 
   return (
-    <div className="flex flex-col gap-6">
+    <form
+      className="flex flex-col gap-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSubmit();
+      }}
+    >
       <fieldset className="m-0 border-0 p-0">
         <legend className="mb-[8px] font-pixel text-[12px] uppercase tracking-[1.5px] text-dim">
           How likely would you be to recommend Pixl to a friend who likes making things if the program was still running?
@@ -78,7 +84,7 @@ export function NpsForm() {
         <div className="flex flex-col gap-3">
           {AREAS.map((a) => (
             <div key={a.key} className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <span className="min-w-[250px] flex-1 text-sm">{a.label}</span>
+              <span className="min-w-[min(250px,100%)] flex-1 text-sm">{a.label}</span>
               <div className="flex gap-[6px]" role="radiogroup" aria-label={a.label}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <Choice
@@ -103,10 +109,11 @@ export function NpsForm() {
       {submit.error ? <Notice tone="bad">{submit.error}</Notice> : null}
 
       <div>
-        <Button onClick={onSubmit} disabled={score === null || submit.pending}>
+        <Button type="submit" disabled={score === null || submit.pending}>
           {submit.pending ? "SENDING..." : "SEND FEEDBACK"}
         </Button>
+        {score === null ? <p className="mt-2 text-[12.5px] text-faint">Pick a score above to send.</p> : null}
       </div>
-    </div>
+    </form>
   );
 }

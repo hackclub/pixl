@@ -13,7 +13,7 @@ interface Row {
 const fmt = (n: unknown) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
 
 // Podium colours for ranks 1-3 (rankClass in ../lib names the same tiers).
-const RANK_TONE: Record<number, string> = { 1: "text-gold", 2: "text-[#8a8f96]", 3: "text-[#b5763a]" };
+const RANK_TONE: Record<number, string> = { 1: "text-gold", 2: "text-dim", 3: "text-gold-soft" };
 
 export function BoardRows({
   rows,

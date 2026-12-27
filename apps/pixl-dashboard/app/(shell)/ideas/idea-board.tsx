@@ -30,10 +30,10 @@ export async function IdeaBoard({ sort, q }: { sort: IdeaSort; q: string }) {
       </div>
 
       <nav className="mb-[18px] flex flex-wrap gap-1.5" aria-label="Sort ideas">
-        <Link className={tabClass(sort === "new")} href="/ideas">
+        <Link className={tabClass(sort === "new")} aria-current={sort === "new" ? "page" : undefined} href="/ideas">
           NEW
         </Link>
-        <Link className={tabClass(sort === "top")} href="/ideas/top">
+        <Link className={tabClass(sort === "top")} aria-current={sort === "top" ? "page" : undefined} href="/ideas/top">
           TOP
         </Link>
       </nav>

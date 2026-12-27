@@ -53,7 +53,7 @@ export function PublicView({ data }: { data: PublicProject }) {
         ← ALL PROJECTS
       </Link>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className={cn(pageTitle, "text-3xl")}>{project.name}</h1>
+        <h1 className={cn(pageTitle, "min-w-0 text-3xl wrap-anywhere")}>{project.name}</h1>
         <Badge>{st.label}</Badge>
         {project.level != null ? <Badge>LV {project.level}</Badge> : null}
         {project.is_peak ? (
@@ -79,6 +79,7 @@ export function PublicView({ data }: { data: PublicProject }) {
       <div className={projHero}>
         <SafeImage
           player
+          priority
           src={project.image_url}
           className={projHeroImg}
           fallback={<span className="text-sm text-faint">No thumbnail yet</span>}
@@ -100,7 +101,7 @@ export function PublicView({ data }: { data: PublicProject }) {
       </div>
       {reviews.length ? (
         <>
-          <div className={sectionH}>REVIEWS</div>
+          <h2 className={sectionH}>REVIEWS</h2>
           {reviews.map((r, i) => (
             <div key={i} className={cn(panel, "mb-2 p-4")}>
               <div className="mb-1 text-sm">
@@ -112,7 +113,7 @@ export function PublicView({ data }: { data: PublicProject }) {
           ))}
         </>
       ) : null}
-      <div className={sectionH}>JOURNAL</div>
+      <h2 className={sectionH}>JOURNAL</h2>
       {entries.length ? (
         entries.map((e) => (
           <div key={e.id} className={cn(panel, "mb-2 p-4")}>

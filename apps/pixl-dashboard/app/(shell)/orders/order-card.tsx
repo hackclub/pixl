@@ -96,7 +96,7 @@ export function OrderCard({ order: o }: { order: Order }) {
   const qty = Number(o.quantity) || 1;
   return (
     <div
-      className={cn(panel, "flex flex-col gap-[13px] px-[18px] py-[16px]", o.status === "cancelled" && "opacity-75")}
+      className={cn(panel, "flex flex-col gap-[13px] px-[18px] py-[16px]", o.status === "cancelled" && "bg-panel-deep shadow-none")}
     >
       <div className="flex flex-wrap items-baseline gap-[10px]">
         <span className="font-pixel text-[17px] tracking-[.5px] text-ink">

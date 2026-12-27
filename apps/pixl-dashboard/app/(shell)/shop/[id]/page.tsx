@@ -39,7 +39,22 @@ export default async function ShopItemPage({
     serverApi<{ pixels: number }>("/api/profile/wallet"),
     serverApi<EligibilityResponse>("/api/profile/eligibility"),
   ]);
-  const item = Number.isSafeInteger(itemId) ? normalizeItems(data?.items).find((i) => i.id === itemId) : undefined;
+  // A failed catalog fetch is not a missing item.
+  if (!data) {
+    return (
+      <div className={emptyNote}>
+        COULDN&apos;T REACH THE SHOP SERVER.
+        <br />
+        TRY AGAIN IN A BIT.
+        <div className="mt-4">
+          <Link className={buttonVariants({ variant: "dark" })} href="/shop">
+            BACK TO SHOP
+          </Link>
+        </div>
+      </div>
+    );
+  }
+  const item = Number.isSafeInteger(itemId) ? normalizeItems(data.items).find((i) => i.id === itemId) : undefined;
 
   return (
     <>
@@ -53,11 +68,12 @@ export default async function ShopItemPage({
         <ItemDetail
           key={item.id}
           item={item}
-          xp={Number(data?.xp || 0)}
-          claimed={(data?.claimed ?? []).map(Number).includes(item.id)}
+          xp={Number(data.xp || 0)}
+          claimed={(data.claimed ?? []).map(Number).includes(item.id)}
           pixels={wallet ? Number(wallet.pixels) : null}
           eligibility={toCheckout(elig)}
           rates={earnRates()}
+          shopClosed={data.closed === true}
           verifyReturn={sp.addr_verified_return ? (sp.addr_verified === "1" ? "ok" : "failed") : null}
         />
       ) : (

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { countJournalImages, journalCharsNeeded, journalImagesNeeded, journalTextLength } from "./format";
+import { countJournalImages, journalCharsNeeded, journalImagesNeeded, journalTextLength, insertImage } from "./format";
 
 const image = (name: string) => `![screenshot](https://cdn.hackclub.com/${"a".repeat(80)}/${name}.png)`;
 
@@ -21,5 +21,20 @@ describe("journal image rules", () => {
     expect(journalImagesNeeded(0)).toBe(1);
     expect(journalImagesNeeded(4)).toBe(1);
     expect(journalImagesNeeded(4.1)).toBe(2);
+  });
+});
+
+describe("insertImage", () => {
+  const md = "![screenshot](https://cdn.hackclub.com/a.png)\n";
+  const url = "https://cdn.hackclub.com/a.png";
+
+  test("goes on its own line at the caret and keeps everything around it", () => {
+    expect(insertImage("before after", 6, url)).toBe(`before\n${md} after`);
+    expect(insertImage("line\n", 5, url)).toBe(`line\n${md}`);
+    expect(insertImage("", 0, url)).toBe(md);
+  });
+
+  test("a caret past the end (text deleted during the upload) appends", () => {
+    expect(insertImage("short", 99, url)).toBe(`short\n${md}`);
   });
 });

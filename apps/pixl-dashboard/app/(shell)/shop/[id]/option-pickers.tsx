@@ -32,7 +32,7 @@ export function PlainOptions({
       {groups.map((g, gi) => (
         <div className={optGroup} key={gi}>
           {g.name ? <div className={smallCaps}>{g.name.toUpperCase()}</div> : null}
-          <div className={optChoices}>
+          <div className={optChoices} role="group" aria-label={g.name || "Options"}>
             {g.choices.map((c) => {
               const s = gi === sIdx ? stock.get(c) : undefined;
               const soldOut = !!s && s.remaining <= 0;
@@ -92,7 +92,7 @@ export function Configurator({
               {g.name.toUpperCase()}
               {multi ? " (pick any)" : ""}
             </div>
-            <div className={optChoices}>
+            <div className={optChoices} role="group" aria-label={g.name}>
               {g.choices.map((c) => (
                 <button
                   type="button"

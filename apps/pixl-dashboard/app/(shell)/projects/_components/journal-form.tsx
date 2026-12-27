@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, field, panel } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { MdEditor } from "./md-editor";
@@ -31,15 +31,24 @@ export function JournalForm({
   onDraft?: (d: JournalDraft) => void;
 }) {
   const [d, setD] = useState<JournalDraft>(initial);
+  // The box keeps what was typed ("", "1.") while the entry holds the number.
+  const [hoursText, setHoursText] = useState(String(initial.hours));
+  // Read through a ref: an image upload calls back long after the render it
+  // started in, and must not put the older title, text or hours back.
+  const latest = useRef(d);
   const update = (patch: Partial<JournalDraft>) => {
-    const next = { ...d, ...patch };
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
     setD(next);
     onDraft?.(next);
   };
 
+  const hoursId = useId();
+
   return (
     <div className={cn(panel, "flex flex-col gap-2 p-3")}>
       <input
+        aria-label="Entry title (optional)"
         className={field}
         maxLength={120}
         placeholder="Title (optional)"
@@ -49,18 +58,24 @@ export function JournalForm({
       />
       <MdEditor value={d.content} onChange={(content) => update({ content })} hours={d.hours} disabled={disabled} />
       <div className="mt-[8px] flex flex-wrap items-center gap-[10px]">
-        <span className={hint()} title="Only hours Hackatime didn't already track, it logs your coding time automatically.">
+        <label htmlFor={hoursId} className={hint()} title="Only hours Hackatime didn't already track, it logs your coding time automatically.">
           extra hours (not tracked by Hackatime):
-        </span>
+        </label>
         <input
+          id={hoursId}
+          inputMode="decimal"
           className={cn(field, "w-[90px]")}
           type="number"
           min={0}
           max={100}
           step={0.5}
-          value={d.hours}
+          value={hoursText}
           disabled={disabled}
-          onChange={(e) => update({ hours: Math.min(Math.max(Number(e.target.value) || 0, 0), 100) })}
+          onChange={(e) => {
+            setHoursText(e.target.value);
+            update({ hours: Math.min(Math.max(Number(e.target.value) || 0, 0), 100) });
+          }}
+          onBlur={() => setHoursText(String(latest.current.hours))}
         />
         <span className="ml-auto flex gap-2">
           {onCancel ? (
@@ -72,7 +87,10 @@ export function JournalForm({
             disabled={disabled || pending || !d.content.trim()}
             onClick={async () => {
               if (await onSubmit({ ...d, title: d.title.trim(), content: d.content.trim() }) && !onCancel) {
-                setD({ title: "", content: "", hours: 0 });
+                const empty = { title: "", content: "", hours: 0 };
+                latest.current = empty;
+                setD(empty);
+                setHoursText("0");
               }
             }}
           >

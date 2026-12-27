@@ -28,7 +28,8 @@ export interface FormState {
   updateNotes: string;
 }
 
-export type SetForm = (patch: Partial<FormState>) => void;
+/** A function sees the newest form, for changes that finish later (uploads). */
+export type SetForm = (patch: Partial<FormState> | ((form: FormState) => Partial<FormState>)) => void;
 
 export function initialForm(p: Partial<Project>, trialId?: number | null): FormState {
   return {

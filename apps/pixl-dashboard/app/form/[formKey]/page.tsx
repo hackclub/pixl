@@ -1,4 +1,5 @@
 import { config } from "@/app/_generated/config";
+import { Card, Notice, buttonVariants } from "@/components/ui/primitives";
 import { FormClient } from "./FormClient";
 
 export const metadata = { title: "Form" };
@@ -19,16 +20,31 @@ interface FormConfig {
   closed?: boolean;
 }
 
-async function fetchFormConfig(formKey: string): Promise<FormConfig | null> {
+type FormResult = { state: "ok"; cfg: FormConfig } | { state: "missing" } | { state: "unavailable" };
+
+// A form that doesn't exist and a server that didn't answer are different
+// problems for the visitor: only one of them is worth retrying.
+async function fetchFormConfig(formKey: string): Promise<FormResult> {
   try {
     const res = await fetch(`${config.urls.server}/api/forms/${encodeURIComponent(formKey)}/config`, {
       cache: "no-store",
     });
-    if (!res.ok) return null;
-    return (await res.json()) as FormConfig;
+    if (res.status === 429 || res.status >= 500) return { state: "unavailable" };
+    if (!res.ok) return { state: "missing" };
+    const cfg = (await res.json()) as FormConfig;
+    return cfg.ok ? { state: "ok", cfg } : { state: "missing" };
   } catch {
-    return null;
+    return { state: "unavailable" };
   }
+}
+
+function Frame({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <main className="mx-auto max-w-[600px] px-[20px] py-[48px]">
+      <h1 className="mb-[8px] font-pixel text-[28px] leading-tight font-bold text-ink wrap-anywhere">{title}</h1>
+      {children}
+    </main>
+  );
 }
 
 export default async function FormPage({
@@ -37,30 +53,37 @@ export default async function FormPage({
   params: Promise<{ formKey: string }>;
 }) {
   const { formKey } = await params;
-  const cfg = await fetchFormConfig(formKey);
+  const res = await fetchFormConfig(formKey);
 
-  if (!cfg || !cfg.ok) {
+  if (res.state === "unavailable") {
     return (
-      <div className="mx-auto max-w-[560px] px-[20px] py-[48px]">
-        <h1 className="mb-[8px] text-[24px] font-bold">Form not found</h1>
-        <p className="text-[#666]">This form doesn&apos;t exist or isn&apos;t set up yet.</p>
-      </div>
+      <Frame title="Can't load this form">
+        <p className="mb-4 text-dim">Pixl&apos;s server isn&apos;t answering right now. Try again in a minute.</p>
+        <a className={buttonVariants()} href={`/form/${encodeURIComponent(formKey)}`}>
+          TRY AGAIN
+        </a>
+      </Frame>
+    );
+  }
+  if (res.state === "missing") {
+    return (
+      <Frame title="Form not found">
+        <p className="text-dim">This form doesn&apos;t exist or isn&apos;t set up yet.</p>
+      </Frame>
     );
   }
 
+  const { cfg } = res;
   return (
-    <div className="mx-auto max-w-[560px] px-[20px] py-[48px]">
-      <h1 className="mb-[8px] text-[24px] font-bold">{cfg.title}</h1>
-      {cfg.description && (
-        <p className="mb-[24px] text-[#666]">{cfg.description}</p>
-      )}
+    <Frame title={cfg.title}>
+      {cfg.description ? <p className="mb-[24px] whitespace-pre-wrap text-dim">{cfg.description}</p> : null}
       {cfg.closed ? (
-        <div className="rounded-[8px] border border-[#c99] bg-[#fee] p-[16px]">
-          This form is closed and no longer accepting submissions.
-        </div>
+        <Notice tone="bad">This form is closed and no longer accepting submissions.</Notice>
       ) : (
-        <FormClient formKey={formKey} questions={cfg.questions ?? []} />
+        <Card className="p-5">
+          <FormClient formKey={formKey} questions={cfg.questions ?? []} />
+        </Card>
       )}
-    </div>
+    </Frame>
   );
 }

@@ -34,6 +34,6 @@ async function railStats(): Promise<RailStats | null> {
   return {
     pixels: Math.round(wallet.data.pixels),
     re: Math.round(wallet.data.re),
-    communityRe: events ? Math.round(events.community_re) : 0,
+    communityRe: events ? Math.round(events.community_re) : null,
   };
 }

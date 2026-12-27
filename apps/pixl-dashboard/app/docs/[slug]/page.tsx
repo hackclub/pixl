@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAllSlugs, cachedGetDoc } from "@/lib/docs";
 import { config } from "@/app/_generated/config";
+import { MAIN_ID } from "@/components/skip-link";
 import { cn } from "@/lib/cn";
 import { CodeBlocks } from "./code-blocks";
 import { DocToc } from "./doc-toc";
@@ -67,10 +68,10 @@ export default async function DocPage({
 
   return (
     <>
-      <main className="px-[60px] pt-[100px] pb-[100px] max-[820px]:px-[20px] max-[820px]:pt-[30px] max-[820px]:pb-[72px]">
+      <main id={MAIN_ID} tabIndex={-1} className="outline-none px-[60px] pt-[100px] pb-[100px] max-[820px]:px-[20px] max-[820px]:pt-[30px] max-[820px]:pb-[72px]">
         <article>
           {/* the landing's "01" step badge: a filled block, not tinted text */}
-          <div className="mb-[14px] inline-block border-2 border-stroke bg-accent px-[9px] py-[3px] font-pixel text-[12px] font-semibold uppercase tracking-[1px] text-panel-deep">
+          <div className="mb-[14px] inline-block border-2 border-stroke bg-accent px-[9px] py-[3px] font-pixel text-[12px] font-semibold uppercase tracking-[1px] text-btn-ink">
             {doc.meta.group}
           </div>
           <div data-doc-body className={docProse} dangerouslySetInnerHTML={{ __html: doc.body }} />

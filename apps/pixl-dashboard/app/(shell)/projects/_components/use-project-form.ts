@@ -6,7 +6,7 @@ import { createProject, updateProject } from "../actions";
 import { projectError } from "../errors";
 import type { Project } from "../types";
 import { AUTOSAVE_MS, formKey, saveStatus, shouldAutosave } from "./autosave-state";
-import { initialForm, toFields, type FormState } from "./editor-state";
+import { initialForm, toFields, type FormState, type SetForm } from "./editor-state";
 import { clipboardImage } from "./file-button";
 import { uploadImageFile } from "./upload";
 
@@ -28,9 +28,15 @@ export function useProjectForm(project: Partial<Project> | null, trialId?: numbe
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const [pauses, setPauses] = useState(0);
   const [flash, setFlash] = useState<Flash>(null);
-  const set = useCallback((patch: Partial<FormState>) => setForm((f) => ({ ...f, ...patch })), []);
+  const set = useCallback<SetForm>(
+    (patch) => setForm((f) => ({ ...f, ...(typeof patch === "function" ? patch(f) : patch) })),
+    [],
+  );
 
   const formRef = useRef(form);
+  // Set once a new project exists: the button stays clickable while its page
+  // loads, and a second press must not create it again.
+  const created = useRef<number | null>(null);
   const inflight = useRef<Promise<number | null> | null>(null);
   useEffect(() => {
     formRef.current = form;
@@ -92,11 +98,13 @@ export function useProjectForm(project: Partial<Project> | null, trialId?: numbe
             }
             return project.id;
           }
+          if (created.current) return created.current;
           const r = await createProject(fields);
           if (!r.ok || !r.data.id) {
             setFlash({ tone: "bad", text: projectError(r.ok ? "save_failed" : r.error) });
             return null;
           }
+          created.current = r.data.id;
           setSavedKey(sentKey);
           router.push(`/projects/${r.data.id}`);
           return r.data.id;

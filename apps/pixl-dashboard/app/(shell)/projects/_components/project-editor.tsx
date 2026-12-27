@@ -65,9 +65,9 @@ export function ProjectEditor({
       {!inReview ? <TrialBrief trial={trial} /> : null}
 
       <div className={sectionH}>
-        PROJECT DETAILS
+        <h2 className="font-normal">PROJECT DETAILS</h2>
         <SaveStatusChip status={status} />
-        <Button variant="ghost" className="ml-auto" onClick={() => setShowDetails((v) => !v)}>
+        <Button variant="ghost" className="ml-auto" aria-expanded={showDetails} onClick={() => setShowDetails((v) => !v)}>
           {showDetails ? "HIDE DETAILS" : "EDIT DETAILS"}
         </Button>
       </div>
@@ -93,10 +93,10 @@ export function ProjectEditor({
         />
       ) : null}
 
-      <div className={sectionH}>COLLABORATORS</div>
+      <h2 className={sectionH}>COLLABORATORS</h2>
       {collaborators}
 
-      <div className={sectionH}>SHIP IT</div>
+      <h2 className={sectionH}>SHIP IT</h2>
       <ShipPanel
         project={project}
         form={form}
@@ -109,10 +109,10 @@ export function ProjectEditor({
         pauseAutosave={pauseAutosave}
       />
 
-      <div className={sectionH}>TIMELINE</div>
+      <h2 className={sectionH}>TIMELINE</h2>
       {timeline}
 
-      <div className={sectionH}>JOURNAL</div>
+      <h2 className={sectionH}>JOURNAL</h2>
       {journal}
 
       {dangerZone}

@@ -16,7 +16,7 @@ const message = cn(
  */
 export function Gate({ next, error }: { next: string; error?: string | null }) {
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#f5eed2] p-[24px]">
+    <main className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#f5eed2] p-[24px]">
       <div className="flex max-w-[620px] flex-col items-center text-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -27,6 +27,10 @@ export function Gate({ next, error }: { next: string; error?: string | null }) {
           )}
           src="/img/boot-splash.png"
           alt="Pixl"
+          // Reserves the height, so the button below doesn't jump when it loads.
+          width={1000}
+          height={650}
+          fetchPriority="high"
         />
         {error ? (
           <p role="alert" className={message}>
@@ -75,6 +79,6 @@ export function Gate({ next, error }: { next: string; error?: string | null }) {
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       </div>
-    </div>
+    </main>
   );
 }

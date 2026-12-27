@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Badge, Button } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
+import { settle } from "@/lib/settle";
 import { enterBlackout, leaveBlackout } from "../collab-actions";
 import { projectError } from "../errors";
 import type { BlackoutState, Project } from "../types";
@@ -39,7 +40,9 @@ export function BlackoutPanel({ project, blackout, inReview }: { project: Projec
   async function run(kind: "enter" | "leave") {
     setPending(true);
     setErr(null);
-    const r = kind === "enter" ? await enterBlackout({ projectId: project.id }) : await leaveBlackout({ projectId: project.id });
+    const r = kind === "enter"
+      ? await settle(enterBlackout({ projectId: project.id }))
+      : await settle(leaveBlackout({ projectId: project.id }));
     setPending(false);
     setConfirmOut(false);
     if (!r.ok) setErr(projectError(r.error));

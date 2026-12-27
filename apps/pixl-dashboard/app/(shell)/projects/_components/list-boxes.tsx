@@ -26,7 +26,7 @@ export function PendingInvites({ invites }: { invites: PendingInvite[] }) {
   const busy = accept.pending || decline.pending;
   return (
     <div className="mb-4">
-      <div className={cn(sectionH, "mt-0")}>COLLABORATION INVITES</div>
+      <h2 className={cn(sectionH, "mt-0")}>COLLABORATION INVITES</h2>
       {msg ? <Notice tone={msg.bad ? "bad" : "good"} className="mb-2">{msg.text}</Notice> : null}
       {invites.map((inv) => (
         <div key={inv.id} className={cn(panel, "mb-2 flex flex-wrap items-center gap-3 p-3")}>
@@ -82,22 +82,29 @@ export function JoinCodeBox() {
       <div>
         <span className={inviteBoxTitle}>GOT AN INVITE CODE?</span>
         <span className={inviteBoxSub}>Join a friend&apos;s project as a collaborator.</span>
-        {msg ? <span className={hint(msg.bad ? "bad" : "ok")}>{msg.text}</span> : null}
+        {msg ? <span role={msg.bad ? "alert" : "status"} className={hint(msg.bad ? "bad" : "ok")}>{msg.text}</span> : null}
       </div>
-      <div className="flex gap-2">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void join();
+        }}
+      >
         <input
           className={cn(field, "max-w-[200px]")}
+          aria-label="Invite code"
+          autoCapitalize="characters"
           placeholder="E.G. BLUE-FOX"
           autoComplete="off"
           value={code}
           maxLength={64}
           onChange={(e) => setCode(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && join()}
         />
-        <Button disabled={pending} onClick={join}>
-          JOIN
+        <Button type="submit" disabled={pending || !code.trim()}>
+          {pending ? "JOINING..." : "JOIN"}
         </Button>
-      </div>
+      </form>
     </div>
   );
 }

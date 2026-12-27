@@ -22,7 +22,7 @@ export function ConnectHackatimeButton({
   label?: string;
   className?: string;
 }) {
-  const { run, pending, error } = useAction(connectHackatime);
+  const { run, pending, error, setError } = useAction(connectHackatime);
   return (
     <span className="inline-flex flex-col">
       <button
@@ -31,12 +31,12 @@ export function ConnectHackatimeButton({
         disabled={pending}
         onClick={async () => {
           const r = await run({ returnTo });
-          if (r.ok && !goTo(r.data.url)) alert("Hackatime didn't return a valid link. Try again.");
+          if (r.ok && !goTo(r.data.url)) setError("Hackatime didn't return a valid link. Try again.");
         }}
       >
         {pending ? "OPENING..." : label}
       </button>
-      {error ? <span className={hint("bad")}>{error}</span> : null}
+      {error ? <span role="alert" className={hint("bad")}>{error}</span> : null}
     </span>
   );
 }
@@ -70,8 +70,8 @@ export function HackatimeStrip({ stats }: { stats: HtStats | null }) {
           {hours(since)} since {shortDate(DEFAULT_CUTOFF_MS)}
         </span>
         <span className="text-muted">{stats.projects.length} tracked</span>
-        <Button variant="ghost" className="ml-auto" onClick={() => setOpen((v) => !v)}>
-          TIME PER PROJECT {open ? "▴" : "▾"}
+        <Button variant="ghost" className="ml-auto" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          TIME PER PROJECT <span aria-hidden>{open ? "▴" : "▾"}</span>
         </Button>
         <ConnectHackatimeButton returnTo="/projects" label="RECONNECT" className={buttonVariants({ variant: "ghost" })} />
       </div>
@@ -79,8 +79,8 @@ export function HackatimeStrip({ stats }: { stats: HtStats | null }) {
         <div className="mb-[14px] grid gap-[8px]">
           {sorted.map((p) => (
             <div className={cn(panel, "px-[12px] py-[8px] text-[13px]")} key={p.name}>
-              <div className="flex justify-between">
-                <span>{p.name}</span>
+              <div className="flex justify-between gap-3">
+                <span className="min-w-0 wrap-anywhere">{p.name}</span>
                 <span className="text-teal">{hours(p.seconds)}</span>
               </div>
               <div className="mt-[6px] h-[8px] border border-stroke bg-panel-2">

@@ -6,13 +6,14 @@ import { useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { textareaField } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
-import { countJournalImages, journalCharsNeeded, journalImagesNeeded, journalTextLength } from "../format";
+import { countJournalImages, insertImage, journalCharsNeeded, journalImagesNeeded, journalTextLength } from "../format";
 import { clipboardImage } from "./file-button";
 import { hint } from "./styles";
 import { uploadImageFile } from "./upload";
 
 const mdBtn = cn(
-  "border-2 border-stroke bg-panel px-[8px] py-[2px] font-pixel text-[12px] text-ink",
+  "border-2 border-stroke bg-panel px-[8px] py-[2px] font-pixel text-[12px] text-ink enabled:hover:bg-panel-2",
+  "pointer-coarse:min-h-[34px] pointer-coarse:px-[10px]",
   "disabled:cursor-default disabled:opacity-50",
 );
 
@@ -46,14 +47,14 @@ function apply(value: string, start: number, end: number, action: Action): { val
   }
 }
 
-const BUTTONS: [Action, string][] = [
-  ["bold", "B"],
-  ["italic", "I"],
-  ["h", "H"],
-  ["ul", "LIST"],
-  ["quote", "QUOTE"],
-  ["code", "</>"],
-  ["link", "LINK"],
+const BUTTONS: [Action, string, string][] = [
+  ["bold", "B", "Bold"],
+  ["italic", "I", "Italic"],
+  ["h", "H", "Heading"],
+  ["ul", "LIST", "List"],
+  ["quote", "QUOTE", "Quote"],
+  ["code", "</>", "Code"],
+  ["link", "LINK", "Link"],
 ];
 
 export function MdEditor({
@@ -84,16 +85,17 @@ export function MdEditor({
     });
   }
 
+  // The newest text, for an upload that finishes after more typing.
+  const latest = useRef(value);
+  latest.current = value;
+
   async function attach(f: File) {
     setBusy(true);
     setErr(null);
     const r = await uploadImageFile(f);
     setBusy(false);
     if (!r.ok) return setErr(r.message);
-    const el = ta.current;
-    const pos = el ? el.selectionEnd : value.length;
-    const md = `![screenshot](${r.url})`;
-    onChange(value.slice(0, pos) + (pos && value[pos - 1] !== "\n" ? "\n" : "") + md + "\n" + value.slice(pos));
+    onChange(insertImage(latest.current, ta.current?.selectionEnd ?? latest.current.length, r.url));
   }
 
   const len = journalTextLength(value);
@@ -104,16 +106,16 @@ export function MdEditor({
 
   return (
     <div>
-      <div className="mb-[6px] flex flex-wrap gap-[4px]">
-        {BUTTONS.map(([a, l]) => (
-          <button key={a} type="button" className={mdBtn} disabled={disabled || preview} onClick={() => act(a)}>
+      <div className="mb-[6px] flex flex-wrap gap-[4px]" role="group" aria-label="Formatting">
+        {BUTTONS.map(([a, l, name]) => (
+          <button key={a} type="button" aria-label={name} title={name} className={mdBtn} disabled={disabled || preview} onClick={() => act(a)}>
             {l}
           </button>
         ))}
         <button type="button" className={mdBtn} disabled={disabled || busy} onClick={() => file.current?.click()}>
           {busy ? "UPLOADING..." : "IMAGE"}
         </button>
-        <button type="button" className={cn(mdBtn, preview && "bg-ink text-panel-deep")} onClick={() => setPreview((p) => !p)}>
+        <button type="button" className={cn(mdBtn, preview && "bg-ink text-panel-deep")} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
           PREVIEW
         </button>
       </div>
@@ -122,6 +124,7 @@ export function MdEditor({
       ) : (
         <textarea
           ref={ta}
+          aria-label="Entry text"
           className={cn(textareaField, "min-h-40")}
           maxLength={5000}
           value={value}
@@ -151,7 +154,7 @@ export function MdEditor({
       <span className={hint(ok ? "ok" : "bad")}>
         {need ? `${len} / ${need} chars` : `${len} chars`} · {imgHave} / {imgNeed} image{imgNeed === 1 ? "" : "s"}
       </span>
-      {err ? <span className={hint("bad")}>{err}</span> : null}
+      {err ? <span role="alert" className={hint("bad")}>{err}</span> : null}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Card, CardTitle, PageHeader } from "@/components/ui/primitives";
+import { Card, CardTitle, Notice, PageHeader } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { serverApi } from "@/lib/server-api";
 import { ReportForm } from "./report-form";
@@ -28,7 +28,8 @@ function timeAgo(iso: string): string {
 }
 
 export default async function ReportPage() {
-  const mine = (await serverApi<{ reports?: MyReport[] }>("/api/reports/mine"))?.reports ?? [];
+  const res = await serverApi<{ reports?: MyReport[] }>("/api/reports/mine");
+  const mine = res?.reports ?? [];
 
   return (
     <div className="mx-auto max-w-[720px]">
@@ -41,7 +42,9 @@ export default async function ReportPage() {
 
       <Card>
         <CardTitle className="mb-3 text-gold">YOUR REPORTS</CardTitle>
-        {mine.length === 0 ? (
+        {!res ? (
+          <Notice tone="bad">Couldn&apos;t load your past reports. You can still file a new one above.</Notice>
+        ) : mine.length === 0 ? (
           <p className="p-1.5 text-sm text-faint">You haven&apos;t filed any reports.</p>
         ) : (
           <div className="flex flex-col gap-2.5">

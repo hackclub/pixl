@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import { config } from "@/app/_generated/config";
 import { getDictionary, locales, type Locale } from "./dictionaries";
 import { LocaleProvider } from "./components/LocaleProvider";
+import { MotionProvider } from "./components/MotionProvider";
 import { SmoothScroll } from "./components/SmoothScroll";
 import { EasterEgg } from "./components/EasterEgg";
 import { Menu } from "./components/Menu";
@@ -54,8 +55,8 @@ export async function landingMetadata(locale: Locale): Promise<Metadata> {
 // root font size, smooth scrolling and its own fixed scrollbar colour on
 // <html> (via html:has(<this root>)), which everything inside inherits.
 const landingRoot = [
-  "[html:has(&)]:text-[16px] [html:has(&)]:scroll-smooth",
-  "[html:has(&)]:[--scroll-thumb:#16161e]",
+  "[html:has(&)]:text-[16px] motion-safe:[html:has(&)]:scroll-smooth",
+  "[html:has(&)]:[--scroll-thumb:#16161e] [html:has(&)]:[--focus-ring:#ec3750]",
 ].join(" ");
 
 // `previewEnded` forces the post-deadline state, for /results-preview only.
@@ -63,24 +64,28 @@ export async function LandingPage({ locale, previewEnded = false }: { locale: Lo
   const dict = await getDictionary(locale);
   return (
     <LocaleProvider dict={dict} lang={locale}>
-      <SmoothScroll>
-        <EndedProvider forceEnded={previewEnded}>
-        <div
-          lang={locale}
-          className={`pixl-landing min-h-screen overflow-x-clip bg-[#F5EED2] font-pixel text-black antialiased ${landingRoot}`}
-        >
-          <Menu />
-          <LanguageSwitcher />
-          <FontSwitcher />
-          <Hero />
-          <WTFISTHIS />
-          <Story />
-          <MainContent />
-          <FAQ />
-          <Footer />
-        </div>
-        </EndedProvider>
-      </SmoothScroll>
+      <MotionProvider>
+        <SmoothScroll>
+          <EndedProvider forceEnded={previewEnded}>
+          <div
+            lang={locale}
+            className={`pixl-landing min-h-screen overflow-x-clip bg-[#F5EED2] font-pixel text-black antialiased ${landingRoot}`}
+          >
+            <Menu />
+            <LanguageSwitcher />
+            <FontSwitcher />
+            <main>
+              <Hero />
+              <WTFISTHIS />
+              <Story />
+              <MainContent />
+              <FAQ />
+            </main>
+            <Footer />
+          </div>
+          </EndedProvider>
+        </SmoothScroll>
+      </MotionProvider>
       <EasterEgg />
     </LocaleProvider>
   );

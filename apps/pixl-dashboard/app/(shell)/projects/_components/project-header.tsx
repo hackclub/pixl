@@ -35,7 +35,7 @@ export function ProjectHeader({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className={cn(pageTitle, "text-3xl")}>{project.name}</h1>
+        <h1 className={cn(pageTitle, "min-w-0 text-3xl wrap-anywhere")}>{project.name}</h1>
         <span className={statusChip(tone)}>{label}</span>
         {collaborator ? <Badge>COLLABORATOR</Badge> : null}
         <Badge tone="teal" title={`Hackatime: ${hours(htSeconds)} · Journal: ${hours(journalSeconds)}`}>
@@ -57,6 +57,7 @@ export function ProjectHeader({
       <div className={projHero}>
         <SafeImage
           player
+          priority
           src={imageUrl}
           className={projHeroImg}
           fallback={<span className="text-sm text-faint">No thumbnail yet</span>}

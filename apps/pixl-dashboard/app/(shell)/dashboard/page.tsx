@@ -5,9 +5,11 @@ import { config } from "@/app/_generated/config";
 import { badgeVariants, buttonVariants, pageSub, pageTitle } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
+import { creationClosed } from "../projects/countdown";
 import { publicQueueStats } from "@/lib/queue-stats";
 import { serverApi } from "@/lib/server-api";
 import {
+  IN_REVIEW,
   barTrial,
   formatHours,
   levelBarCells,
@@ -85,6 +87,8 @@ interface QueueSummary {
 const STATUS_LABEL: Record<string, string> = {
   draft: "DRAFT",
   shipped: "IN REVIEW",
+  second_review: "IN REVIEW",
+  fraud_review: "IN REVIEW",
   approved: "APPROVED",
   needs_changes: "NEEDS WORK",
   rejected: "REJECTED",
@@ -92,10 +96,12 @@ const STATUS_LABEL: Record<string, string> = {
 
 const TAG_TONE: Record<string, string> = {
   draft: "bg-transparent text-ink border-faint",
-  approved: "bg-good text-[#16161e] border-stroke",
-  shipped: "bg-gold text-[#16161e] border-stroke",
-  needs_changes: "bg-bad text-[#16161e] border-stroke",
-  rejected: "bg-bad text-[#16161e] border-stroke",
+  approved: "bg-good text-btn-ink border-stroke",
+  shipped: "bg-gold text-btn-ink border-stroke",
+  second_review: "bg-gold text-btn-ink border-stroke",
+  fraud_review: "bg-gold text-btn-ink border-stroke",
+  needs_changes: "bg-bad text-btn-ink border-stroke",
+  rejected: "bg-bad text-btn-ink border-stroke",
 };
 
 const hoursBig = "font-pixel text-[32px] leading-[1.05] tracking-[.4px] text-ink tabular-nums";
@@ -103,7 +109,7 @@ const hoursSub = "mt-1 text-sm leading-[1.4] text-dim";
 const panel = "min-w-0 border-2 border-stroke bg-panel";
 const panelHTitle = "font-pixel text-base tracking-[.5px] text-ink";
 const quiet = "text-[13.5px] leading-[1.5] text-faint";
-const rack = "min-w-0 border-2 border-[var(--rack-stroke)] bg-[var(--rack-bg)] px-5 py-4 text-[var(--rack-ink)]";
+const rack = "on-dark min-w-0 border-2 border-[var(--rack-stroke)] bg-[var(--rack-bg)] px-5 py-4 text-[var(--rack-ink)]";
 const rackRule = "border-[var(--rack-stroke)]";
 const rackLabel = "font-pixel text-[11px] uppercase tracking-[.3px] text-[var(--rack-ink)]";
 const rackValue = "mt-1 font-sans text-[22px] font-bold leading-[1.15] tabular-nums text-[var(--rack-ink)]";
@@ -131,13 +137,14 @@ export default async function DashboardPage() {
   ]);
 
   const list = (projectsResp?.projects ?? []).filter((p) => p.is_owner !== false);
-  const inReview = list.some(
-    (p) => p.status === "shipped" || p.status === "second_review" || p.status === "fraud_review",
-  );
+  const inReview = list.some((p) => IN_REVIEW.includes(p.status));
   const queueTotal = queueResp?.queue?.total ?? 0;
   const trials = (questsResp?.quests ?? []).filter((q) => q.unlocked && !q.completed);
   const htStats = htResp?.stats ?? null;
-  const step = nextStep(list);
+  // Without the project list the usual advice would be "start your first project".
+  const step = projectsResp
+    ? nextStep(list, !creationClosed())
+    : { h: "Couldn't load your projects", s: "Open the projects page to try again.", href: "/projects", b: "OPEN" };
   const trial = barTrial(trials, list);
   const linked = trial ? list.find((p) => Number(p.sidequest_id) === Number(trial.id)) : null;
   const need = trial?.min_hours != null ? Number(trial.min_hours) : 0;
@@ -258,7 +265,7 @@ export default async function DashboardPage() {
                 <Image src="/img/pixel_currency.png" alt="" aria-hidden width={14} height={14} className="size-[14px] shrink-0 [image-rendering:pixelated]" />
                 <span>Pixels</span>
               </div>
-              <div className={cn(rackValue, "text-gold")}>{Math.round(wallet?.pixels ?? 0).toLocaleString()}</div>
+              <div className={cn(rackValue, "text-gold")}>{wallet ? Math.round(wallet.pixels).toLocaleString("en-US") : "--"}</div>
               <div className={rackSub}>Spendable in the shop</div>
             </div>
             <div className={cn("min-w-0 border-b pb-3", rackRule)}>
@@ -266,7 +273,7 @@ export default async function DashboardPage() {
                 <Image src="/img/pixl-ui/icon_level.png" alt="" aria-hidden width={14} height={14} className="size-[14px] shrink-0 [image-rendering:pixelated]" />
                 <span className="break-words">Restoration Energy</span>
               </div>
-              <div className={cn(rackValue, "text-teal")}>{Math.round(re).toLocaleString()}</div>
+              <div className={cn(rackValue, "text-teal")}>{wallet ? Math.round(re).toLocaleString("en-US") : "--"}</div>
               <div className={rackSub}>Lifetime, never spent</div>
             </div>
             <div className={cn("col-span-2 min-w-0 border-b pb-3", rackRule)}>
@@ -274,18 +281,18 @@ export default async function DashboardPage() {
                 <Image src="/img/pixl-ui/icon_check.png" alt="" aria-hidden width={14} height={14} className="size-[14px] shrink-0 [image-rendering:pixelated]" />
                 <span>Approved hours</span>
               </div>
-              <div className={rackValue}>{Math.round(wallet?.approvedHours ?? 0).toLocaleString()}</div>
+              <div className={rackValue}>{wallet ? Math.round(wallet.approvedHours).toLocaleString("en-US") : "--"}</div>
               <div className={rackSub}>Signed off by a reviewer</div>
             </div>
           </div>
           <div className="mt-3 border-t-2 border-[var(--rack-stroke)] pt-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <span className="font-pixel text-base tracking-[.2px]">LEVEL {level}</span>
+              <span className="font-pixel text-base tracking-[.2px]">LEVEL {wallet ? level : "--"}</span>
               <span className="text-right text-sm tabular-nums text-[var(--rack-sub)]">
-                {level >= maxLevel ? "max level" : `${Math.max(0, Math.ceil(nextAt - re))} RE to level ${level + 1}`}
+                {!wallet ? "couldn't load" : level >= maxLevel ? "max level" : `${Math.max(0, Math.ceil(nextAt - re))} RE to level ${level + 1}`}
               </span>
             </div>
-            <div className="mt-3 flex gap-1" aria-label={`Level ${level} progress`}>
+            <div className="mt-3 flex gap-1" role="img" aria-label={`Level ${level} progress`}>
               {cells.map((on, i) => (
                 <i key={i} aria-hidden className={cn("h-2.5 min-w-0 flex-1 border", on ? "border-gold bg-gold" : "border-[var(--rack-stroke)] bg-[var(--rack-track)]")} />
               ))}
@@ -378,14 +385,16 @@ export default async function DashboardPage() {
             </Link>
           </div>
           <div className="flex flex-col">
-            {list.length === 0 ? (
+            {!projectsResp ? (
+              <div className={cn(quiet, "py-2")}>Couldn&apos;t load your projects right now.</div>
+            ) : list.length === 0 ? (
               <div className={cn(quiet, "py-2")}>Nothing here yet. Your first project starts on the projects page.</div>
             ) : (
               list.slice(0, 5).map((p, i) => (
                   <Link
-                    key={i}
+                    key={p.id ?? i}
                     className="group flex min-w-0 items-center justify-between gap-3 border-b border-[color-mix(in_srgb,var(--stroke)_35%,transparent)] px-1.5 py-2 no-underline first:border-t first:border-[color-mix(in_srgb,var(--stroke)_35%,transparent)] hover:bg-panel-2"
-                    href="/projects"
+                    href={p.id ? `/projects/${p.id}` : "/projects"}
                   >
                     <span className="min-w-0 flex-1 break-words text-sm text-ink">{p.name || "Untitled"}</span>
                     <span
@@ -407,7 +416,9 @@ export default async function DashboardPage() {
             <h2 id="recent-heading" className={panelHTitle}>RECENT</h2>
           </div>
           <div className="flex flex-col gap-2.5">
-            {recent.length === 0 ? (
+            {!notifsResp ? (
+              <div className={quiet}>Couldn&apos;t load your notifications right now.</div>
+            ) : recent.length === 0 ? (
               <div className={quiet}>Nothing yet. Approvals, invites and orders show up here.</div>
             ) : (
               recent.map((n, i) => (
@@ -450,7 +461,7 @@ export default async function DashboardPage() {
         href={phantomUrl("dashboard_page")}
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-4 flex flex-wrap items-center gap-4 border-2 border-stroke bg-[#0b0b0c] px-5 py-4 text-[#efeee9] no-underline shadow-drop transition-colors hover:bg-[#17171a] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
+        className="mt-4 flex flex-wrap items-center gap-4 border-2 border-stroke bg-[#0b0b0c] px-5 max-[520px]:[&>span:nth-of-type(2)]:w-full max-[520px]:[&>span:nth-of-type(2)]:justify-center py-4 text-[#efeee9] no-underline shadow-drop transition-colors hover:bg-[#17171a] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

@@ -2,7 +2,7 @@
 import { badgeVariants, buttonVariants, panel } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 
-export const sectionH = "mt-[28px] mb-[12px] flex flex-wrap items-center gap-[12px] font-pixel text-[15px] tracking-[2px] text-ink";
+export const sectionH = "mt-[28px] mb-[12px] flex flex-wrap items-center gap-[12px] font-pixel text-[15px] font-normal tracking-[2px] text-ink";
 
 /** Small helper text under a field; `bad` / `ok` colour it. */
 export function hint(tone?: "bad" | "ok" | null): string {
@@ -44,9 +44,9 @@ export const noteStrip =
 export type StatusTone = "approved" | "shipped" | "needs" | "draft";
 
 const STATUS_BG: Record<StatusTone, string> = {
-  approved: "bg-good text-ink",
+  approved: "bg-good text-btn-ink",
   shipped: "bg-teal text-btn-ink",
-  needs: "bg-bad text-panel-deep",
+  needs: "bg-bad text-btn-ink",
   draft: "bg-panel-2 text-dim",
 };
 

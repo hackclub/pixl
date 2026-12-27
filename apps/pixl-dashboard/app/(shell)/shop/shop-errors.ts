@@ -8,6 +8,8 @@ const px = (n: number) => Math.round(n).toLocaleString("en-US");
 const BUY_ERRORS: Record<string, string> = {
   insufficient: "Not enough pixels for that.",
   not_for_sale: "That one isn't for sale.",
+  // 403 from buy after config.shopClosingDate.
+  shop_closed: "The shop is closed, so new orders can't be placed.",
   sold_out: "That option just sold out, pick another.",
   unavailable: "That item isn't available right now.",
   // 403 from buy: the item is gated behind a Beacon nomination or an

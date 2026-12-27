@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Button, label, Notice } from "@/components/ui/primitives";
+import { settle } from "@/lib/settle";
 import { claimTrialReward } from "../actions";
 import { projectError } from "../errors";
 import type { Project, Trial } from "../types";
@@ -76,7 +77,7 @@ export function TrialReward({ project }: { project: Project }) {
   async function confirm() {
     if (!choice) return;
     setPending(true);
-    const r = await claimTrialReward({ id: project.id, choice });
+    const r = await settle(claimTrialReward({ id: project.id, choice }));
     setPending(false);
     setChoice(null);
     if (!r.ok) return setMsg({ tone: "bad", text: projectError(r.error) });

@@ -49,8 +49,9 @@
     overflow-y: scroll;
     transition: color .15s ease;
   }
-  a { color: var(--gold); text-decoration: none; }
-  a:hover { color: var(--gold-soft); }
+  a { color: var(--gold-text); text-decoration: none; }
+  a:hover { color: var(--gold-soft-text); }
+  :focus-visible { outline: 3px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
   img { display: block; }
   audio { display: none; }
 }
@@ -72,13 +73,17 @@
   --pixel: var(--font-pixelify-sans), ui-monospace, system-ui, sans-serif;
   --mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
   /* <pixl-theme:light> */
-  --ink:#16161e;--dim:#4a4a52;--faint:#6f6f78;--muted:#9a9aa2;--panel:#faf4de;--panel-2:#ece0bd;--panel-deep:#f5eed2;--gold:#ff8c37;--gold-soft:#ffa45c;--accent:#ec3750;--teal:#52aeb9;--teal-hover:#6bc3cd;--good:#3faa5f;--bad:#ec3750;--stroke:#16161e;--btn-ink:#f5eed2;
+  --ink:#16161e;--dim:#4a4a52;--faint:#6f6f78;--muted:#9a9aa2;--panel:#faf4de;--panel-2:#ece0bd;--panel-deep:#f5eed2;--gold:#ff8c37;--gold-soft:#ffa45c;--accent:#ec3750;--teal:#52aeb9;--teal-hover:#6bc3cd;--good:#3faa5f;--bad:#ec3750;--stroke:#16161e;--btn-ink:#101016;
   /* <pixl-theme:light:end> */
   --rack-bg:#211f1e;--rack-stroke:#4a453d;--rack-ink:#ece8e2;--rack-sub:#b3ada2;--rack-track:#2a2724;
   --button-dark:#16161e;--button-dark-ink:#f5eed2;--theme-selected:#16161e;--theme-selected-ink:#f5eed2;--game-cta:#16161e;--game-cta-ink:#f5eed2;
   /* <pixl-theme:light:effects> */
   --drop:4px 4px 0 #16161e;--drop-lg:8px 8px 0 #16161e;--dither:none;
   /* <pixl-theme:light:effects:end> */
+  /* Text shades of the palette. The bright fills above only reach 2-3.5:1 as
+     text on cream, so text-gold, text-teal... use these darker ones (AA on
+     every light surface). Fills and borders keep the bright colours. */
+  --gold-text:#a84300;--gold-soft-text:#7f3300;--teal-text:#1d6b76;--good-text:#22703a;--bad-text:#b81c34;--accent-text:#b81c34;--faint-text:#5f5f68;--muted-text:#5f5f68;
   --img-slot: #fdf8e6;
   --radius: 0px;
   --radius-sm: 0px;
@@ -87,6 +92,10 @@
   --bw-lift: 8px;
   --sidebar: 300px;
   --toprail: 54px;
+}
+
+:root[data-theme="dark"], .on-dark {
+  --gold-text:var(--gold);--gold-soft-text:var(--gold-soft);--teal-text:var(--teal);--good-text:var(--good);--bad-text:var(--bad);--accent-text:var(--accent);--faint-text:var(--faint);--muted-text:var(--muted);
 }
 
 :root[data-theme="dark"] {
@@ -145,6 +154,8 @@ html[data-font="phantom"] body *:not(code,pre,kbd,samp,code *,pre *,.phantom-wor
 }
 
 /* ── PHANTOM promo banner ── */
+/* Set before first paint by app/layout.tsx once a visitor has dismissed it. */
+:root[data-promo="off"] [data-promo-banner]{display:none}
 .phantom-wordmark{
   font-family:"Instrument Serif",ui-serif,Georgia,serif;
   font-style:italic;
@@ -208,6 +219,14 @@ html[data-font="phantom"] body *:not(code,pre,kbd,samp,code *,pre *,.phantom-wor
   --color-theme-selected-ink: var(--theme-selected-ink);
   --color-game-cta: var(--game-cta);
   --color-game-cta-ink: var(--game-cta-ink);
+  --text-color-gold: var(--gold-text);
+  --text-color-gold-soft: var(--gold-soft-text);
+  --text-color-teal: var(--teal-text);
+  --text-color-good: var(--good-text);
+  --text-color-bad: var(--bad-text);
+  --text-color-accent: var(--accent-text);
+  --text-color-faint: var(--faint-text);
+  --text-color-muted: var(--muted-text);
   --font-pixel: var(--pixel);
   --font-sans: var(--sans);
   --font-mono: var(--mono);

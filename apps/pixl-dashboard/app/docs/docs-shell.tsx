@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import type { NavItem } from "@/lib/docs";
 import { cn } from "@/lib/cn";
 import { PHANTOM_DATES, phantomUrl } from "@/lib/phantom";
+import { SkipLink } from "@/components/skip-link";
 import { TopRail, type RailStats } from "@/components/top-rail";
 import { buttonVariants } from "@/components/ui/primitives";
 
@@ -18,7 +19,7 @@ const sectionLink = cn(
   "[transition:color_.13s_ease,background-color_.13s_ease,border-color_.13s_ease,transform_.12s_ease]",
   "hover:border-stroke hover:bg-ink hover:text-panel-deep",
 );
-const sectionLinkActive = "border-stroke bg-accent font-semibold text-panel-deep hover:bg-accent";
+const sectionLinkActive = "border-stroke bg-accent font-semibold text-btn-ink hover:bg-accent hover:text-btn-ink";
 
 function groupNav(nav: NavItem[]): { label: string; items: NavItem[] }[] {
   const groups: { label: string; items: NavItem[] }[] = [];
@@ -120,6 +121,7 @@ export function DocsShell({
         "[html:has(&)]:scroll-pt-[64px] max-[820px]:pt-[54px]",
       )}
     >
+      <SkipLink />
       <TopRail stats={stats} className="max-[900px]:left-(--sidebar) max-[820px]:left-0" />
       <aside
         className={cn(
@@ -144,7 +146,7 @@ export function DocsShell({
         >
           ◄ BACK
         </button>
-        <nav>
+        <nav aria-label="Docs">
           {groups.map((g) => {
             const groupOpen = isGroupOpen(g.label);
             return (
@@ -156,6 +158,7 @@ export function DocsShell({
                     "transition-[color,background-color] duration-[130ms] ease-[ease] hover:bg-panel-2 hover:text-ink",
                   )}
                   type="button"
+                  aria-expanded={groupOpen}
                   onClick={() => toggleGroup(g.label)}
                 >
                   <span className="flex-1">{g.label}</span>
@@ -175,7 +178,10 @@ export function DocsShell({
                     client router reads that as "not a Next route" and falls
                     back to a full browser navigation - which is what made
                     every sidebar click reload the page. */}
+                {/* inert: a folded group is only visually collapsed, so its
+                    links would still take keyboard focus. */}
                 <div
+                  inert={!groupOpen}
                   className={cn(
                     "flex max-h-[600px] flex-col gap-[2px] overflow-hidden pb-[6px] opacity-100",
                     "[transition:max-height_.24s_ease,opacity_.2s_ease,padding-bottom_.24s_ease]",
@@ -187,6 +193,7 @@ export function DocsShell({
                       key={i.slug}
                       className={cn(sectionLink, i.slug === activeSlug && sectionLinkActive)}
                       href={`/docs/${i.slug}`}
+                      aria-current={i.slug === activeSlug ? "page" : undefined}
                     >
                       {i.title}
                     </Link>

@@ -54,15 +54,17 @@ function ProjectRow({ p, stats, blackout }: { p: Project; stats: HtStats | null;
         href={`/projects/${p.id}`}
         className={cn(
           "flex h-[72px] w-[96px] items-center justify-center overflow-hidden border-2 border-stroke bg-(--img-slot)",
-          "font-pixel text-[10px] text-muted hover:text-gold-soft max-[720px]:h-[52px] max-[720px]:w-[64px]",
+          "font-pixel text-[10px] text-dim hover:text-gold-soft max-[720px]:h-[52px] max-[720px]:w-[64px]",
         )}
-        aria-label={p.name}
+        // The name right beside it is the same link.
+        aria-hidden
+        tabIndex={-1}
       >
         <SafeImage player src={p.image_url} className="size-full object-cover" fallback="NO IMAGE" />
       </Link>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <Link className="font-pixel text-[18px] text-ink hover:text-gold-soft" href={`/projects/${p.id}`}>
+          <Link className="min-w-0 font-pixel text-[18px] text-ink wrap-anywhere hover:text-gold-soft" href={`/projects/${p.id}`}>
             {p.name}
           </Link>
           <span className={statusChip(tone)}>{label}</span>
@@ -89,7 +91,7 @@ function ProjectRow({ p, stats, blackout }: { p: Project; stats: HtStats | null;
             </a>
           ) : null}
           <CopyLinkButton id={p.id} variant="link" />
-          <span>{htNames ? `Hackatime: ${htNames}${ht ? ` · ${hours(ht)}` : ""}` : "no hackatime linked"}</span>
+          <span className="min-w-0 wrap-anywhere">{htNames ? `Hackatime: ${htNames}${ht ? ` · ${hours(ht)}` : ""}` : "no hackatime linked"}</span>
           {p.pixels_earned ? <span className="text-gold">+{Math.round(p.pixels_earned)} px earned</span> : null}
         </div>
         {p.status === "needs_changes" && p.review_note ? <div className={noteStrip}>{p.review_note}</div> : null}
@@ -103,37 +105,51 @@ export function ProjectList({
   projects,
   stats,
   blackout,
+  canCreate,
 }: {
   projects: Project[];
   stats: HtStats | null;
   blackout: BlackoutState;
+  /** False once submissions close: the server refuses new projects. */
+  canCreate: boolean;
 }) {
   if (!projects.length) {
     return (
       <div className={cn(panel, "p-8 text-center")}>
         <h2 className="font-pixel text-2xl">NO PROJECTS YET</h2>
-        <p className="mx-auto mt-2 max-w-xl text-dim">
-          Log what you&apos;re building, link it to Hackatime, journal as you go, then ship it for review: approved hours
-          pay out in pixels.
-        </p>
-        <Link className={cn(buttonVariants(), "mt-4")} href="/projects/new">
-          + START YOUR FIRST PROJECT
-        </Link>
+        {canCreate ? (
+          <>
+            <p className="mx-auto mt-2 max-w-xl text-dim">
+              Log what you&apos;re building, link it to Hackatime, journal as you go, then ship it for review: approved hours
+              pay out in pixels.
+            </p>
+            <Link className={cn(buttonVariants(), "mt-4")} href="/projects/new">
+              + START YOUR FIRST PROJECT
+            </Link>
+          </>
+        ) : (
+          <p className="mx-auto mt-2 max-w-xl text-dim">
+            Submissions have closed, so new projects can&apos;t be added. You can still see what everyone else built on{" "}
+            <Link href="/explore">Explore</Link>.
+          </p>
+        )}
       </div>
     );
   }
   return (
     <>
-      <div className={sectionH}>MY PROJECTS · {projects.length}</div>
+      <h2 className={sectionH}>MY PROJECTS · {projects.length}</h2>
       <div className="mo-stagger flex flex-col gap-[12px]">
         {projects.map((p) => (
           <ProjectRow key={p.id} p={p} stats={stats} blackout={blackout} />
         ))}
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Link className={buttonVariants()} href="/projects/new">
-          + NEW PROJECT
-        </Link>
+        {canCreate ? (
+          <Link className={buttonVariants()} href="/projects/new">
+            + NEW PROJECT
+          </Link>
+        ) : null}
         <Link className={buttonVariants({ variant: "dark" })} href="/docs/shipping">
           SHIPPING GUIDE
         </Link>

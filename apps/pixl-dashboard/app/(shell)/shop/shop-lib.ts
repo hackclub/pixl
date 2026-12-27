@@ -67,6 +67,8 @@ export interface ShopItemsResponse {
   claimed?: (number | string)[];
   region?: string;
   sessionExpired?: boolean;
+  /** The closing date has passed for this player, so a buy would be refused. */
+  closed?: boolean;
 }
 
 export const REGIONS: [string, string][] = [

@@ -18,14 +18,16 @@ export default async function TrialsPage() {
   return (
     <>
       <PageHeader title="TRIALS" sub="EVERY TRIAL FROM THE VILLAGERS, STORY AND REWARD ON THE CARD.">
-        <div className="text-right">
-          <div className="mb-[7px] text-[13px] tracking-[1px] text-dim">
-            {unlocked} / {quests.length} UNLOCKED
+        {res.ok ? (
+          <div className="text-right max-[640px]:text-left">
+            <div className="mb-[7px] text-[13px] tracking-[1px] text-dim">
+              {unlocked} / {quests.length} UNLOCKED
+            </div>
+            <div className="h-[18px] w-[240px] max-w-[60vw] overflow-hidden border-2 border-stroke bg-panel-deep">
+              <div className="h-full bg-gold transition-[width] duration-500 ease-[ease]" style={{ width: `${pct}%` }} />
+            </div>
           </div>
-          <div className="h-[18px] w-[240px] max-w-[60vw] overflow-hidden border-2 border-stroke bg-panel-deep">
-            <div className="h-full bg-gold transition-[width] duration-500 ease-[ease]" style={{ width: `${pct}%` }} />
-          </div>
-        </div>
+        ) : null}
       </PageHeader>
 
       {!res.ok ? (
