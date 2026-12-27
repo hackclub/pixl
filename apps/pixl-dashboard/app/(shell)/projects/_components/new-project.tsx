@@ -31,7 +31,7 @@ export function NewProject({
       <TrialBrief trial={trial} />
       {form.imageUrl ? (
         <div className={projHero}>
-          <SafeImage player src={form.imageUrl} className={projHeroImg} />
+          <SafeImage player src={form.imageUrl} alt="Thumbnail preview" className={projHeroImg} />
         </div>
       ) : null}
       {flash ? (

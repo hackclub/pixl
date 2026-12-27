@@ -68,33 +68,37 @@ export default async function AccountPage({
           </Notice>
         ) : null}
 
-        <Card>
-          <CardTitle>BIRTHDAY</CardTitle>
-          <p className="mb-2 text-sm text-dim">Comes from your Hack Club identity.</p>
-          <p className={data?.birthday ? "text-ink" : "italic text-muted"}>
-            {ok && data!.birthday
-              ? `${fmtBirthday(data!.birthday)}${data!.age != null ? ` (age ${data!.age})` : ""}`
-              : NOT_ON_FILE}
-          </p>
-        </Card>
+        {ok ? (
+          <>
+            <Card>
+              <CardTitle>BIRTHDAY</CardTitle>
+              <p className="mb-2 text-sm text-dim">Comes from your Hack Club identity.</p>
+              <p className={data?.birthday ? "text-ink" : "italic text-muted"}>
+                {ok && data!.birthday
+                  ? `${fmtBirthday(data!.birthday)}${data!.age != null ? ` (age ${data!.age})` : ""}`
+                  : NOT_ON_FILE}
+              </p>
+            </Card>
 
-        <Card>
-          <CardTitle>MAILING ADDRESS</CardTitle>
-          <p className="mb-2 text-sm text-dim">
-            Where we&apos;d ship a physical shop order or prize, also from your Hack Club identity. You&apos;ll get a
-            chance to verify it&apos;s current right before you order.
-          </p>
-          {address ? (
-            <address className="not-italic text-ink">{address}</address>
-          ) : (
-            <p className="italic text-muted">No address on file. Re-sync from Hack Club Auth to pull it in.</p>
-          )}
-        </Card>
+            <Card>
+              <CardTitle>MAILING ADDRESS</CardTitle>
+              <p className="mb-2 text-sm text-dim">
+                Where we&apos;d ship a physical shop order or prize, also from your Hack Club identity. You&apos;ll get a
+                chance to verify it&apos;s current right before you order.
+              </p>
+              {address ? (
+                <address className="not-italic text-ink">{address}</address>
+              ) : (
+                <p className="italic text-muted">No address on file. Re-sync from Hack Club Auth to pull it in.</p>
+              )}
+            </Card>
+          </>
+        ) : null}
 
         <Card className="text-sm">
           <p className="mb-3">
             Something wrong here? Update it on{" "}
-            <a href="https://auth.hackclub.com" target="_blank" rel="noopener noreferrer">
+            <a className="underline underline-offset-2" href="https://auth.hackclub.com" target="_blank" rel="noopener noreferrer">
               Hack Club Auth
             </a>{" "}
             first, then re-sync. A plain log out and back in does not pull a fresh address.

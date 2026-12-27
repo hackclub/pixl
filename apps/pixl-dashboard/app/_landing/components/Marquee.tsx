@@ -2,6 +2,7 @@
 
 import { motion, useMotionValue } from "framer-motion";
 import { useEffect, useRef } from "react";
+import { useReducedMotion } from "@/components/use-reduced-motion";
 
 function wrap(value: number, min: number, max: number) {
   const range = max - min;
@@ -40,6 +41,8 @@ export function Marquee({
   /** stop a drag from registering as a click on a card underneath */
   swallowClickAfterDrag?: boolean;
 }) {
+  // Under reduced motion the row holds still and is dragged by hand.
+  const reduceMotion = useReducedMotion();
   const x = useMotionValue(0);
   const trackRef = useRef<HTMLDivElement>(null);
   const halfWidthRef = useRef(0);
@@ -81,6 +84,8 @@ export function Marquee({
     observer.observe(track);
     for (const child of Array.from(track.children)) observer.observe(child);
 
+    if (reduceMotion) return () => observer.disconnect();
+
     function tick(ts: number) {
       const dt = lastTsRef.current == null ? 0 : ts - lastTsRef.current;
       lastTsRef.current = ts;
@@ -90,13 +95,25 @@ export function Marquee({
       }
       rafRef.current = requestAnimationFrame(tick);
     }
-    rafRef.current = requestAnimationFrame(tick);
+
+    // Only animate while the row is on screen.
+    function stop() {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+      lastTsRef.current = null;
+    }
+    const visibility = new IntersectionObserver(([entry]) => {
+      stop();
+      if (entry?.isIntersecting) rafRef.current = requestAnimationFrame(tick);
+    });
+    visibility.observe(track.parentElement ?? track);
 
     return () => {
       observer.disconnect();
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      visibility.disconnect();
+      stop();
     };
-  }, [x, duration]);
+  }, [x, duration, reduceMotion]);
 
   function onPointerDown(e: React.PointerEvent) {
     draggingRef.current = true;

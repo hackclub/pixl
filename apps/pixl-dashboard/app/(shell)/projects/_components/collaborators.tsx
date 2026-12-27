@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Badge, Button, field, panel } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
+import { settle } from "@/lib/settle";
 import {
   generateJoinCode,
   inviteCollaborator,
@@ -22,23 +23,46 @@ import { checkRow, hint, htPick, htPickHours, htPickRow, smallButton } from "./s
 
 function InviteSearch({ projectId, onDone }: { projectId: number; onDone: (msg: string, bad?: boolean) => void }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<{ userId: string; name: string }[]>([]);
+  // null: nothing searched yet, so "no match" only shows after a real answer.
+  const [results, setResults] = useState<{ userId: string; name: string }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
+    setResults(null);
+    setFailed(false);
     const term = q.trim();
-    if (term.length < 2) return setResults([]);
+    if (term.length < 2) return;
+    // A slow answer to an earlier term must not replace the current one.
+    let stale = false;
     const t = setTimeout(async () => {
-      const r = await searchPlayers({ q: term });
-      setResults(r.ok ? r.data : []);
+      const r = await settle(searchPlayers({ q: term }));
+      if (stale) return;
+      if (r.ok) setResults(r.data);
+      else setFailed(true);
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
   }, [q]);
 
   return (
     <div className="relative mt-3 max-w-xs">
-      <input className={field} placeholder="Invite by name..." value={q} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
-      {results.length ? (
-        <div className={cn(panel, "absolute left-0 top-11 z-10 w-full")}>
+      <input
+        className={field}
+        aria-label="Invite a collaborator by name"
+        placeholder="Invite by name..."
+        value={q}
+        autoComplete="off"
+        disabled={inviting}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <p role="status" className={hint(failed ? "bad" : null)}>
+        {inviting ? "Sending invite..." : failed ? "Search isn't working right now, try again." : results?.length === 0 ? "No player by that name." : ""}
+      </p>
+      {results?.length ? (
+        <div className={cn(panel, "absolute left-0 top-[46px] z-10 max-h-[240px] w-full overflow-y-auto")}>
           {results.map((p) => (
             <button
               key={p.userId}
@@ -46,8 +70,9 @@ function InviteSearch({ projectId, onDone }: { projectId: number; onDone: (msg: 
               className="block w-full px-3 py-2 text-left hover:bg-panel-2"
               onClick={async () => {
                 setQ("");
-                setResults([]);
-                const r = await inviteCollaborator({ projectId, userId: p.userId });
+                setInviting(true);
+                const r = await settle(inviteCollaborator({ projectId, userId: p.userId }));
+                setInviting(false);
                 onDone(r.ok ? "Invite sent!" : projectError(r.error), !r.ok);
               }}
             >
@@ -94,7 +119,7 @@ export function Collaborators({
       }
       return;
     }
-    const r = await generateJoinCode({ projectId });
+    const r = await settle(generateJoinCode({ projectId }));
     if (r.ok && r.data.code) {
       setCode(r.data.code);
       setMsg({ text: `Code generated: ${r.data.code}` });
@@ -110,7 +135,7 @@ export function Collaborators({
               {c.name} {c.status === "pending" ? <Badge>INVITED</Badge> : <Badge tone="green">JOINED</Badge>}
             </span>
             {isOwner ? (
-              <button type="button" className={smallButton} onClick={() => setRemoving(String(c.id))}>
+              <button type="button" className={smallButton} aria-label={`Remove ${c.name}`} onClick={() => setRemoving(String(c.id))}>
                 REMOVE
               </button>
             ) : null}
@@ -136,7 +161,7 @@ export function Collaborators({
           </div>
         </>
       ) : null}
-      {msg ? <p className={hint(msg.bad ? "bad" : "ok")}>{msg.text}</p> : null}
+      {msg ? <p role={msg.bad ? "alert" : "status"} className={hint(msg.bad ? "bad" : "ok")}>{msg.text}</p> : null}
       {isOwner ? (
         <ConfirmDialog
           open={rotating}
@@ -147,7 +172,7 @@ export function Collaborators({
           pending={pending}
           onConfirm={async () => {
             setPending(true);
-            const r = await rotateJoinCode({ projectId });
+            const r = await settle(rotateJoinCode({ projectId }));
             setPending(false);
             setRotating(false);
             if (r.ok && r.data.code) {
@@ -169,7 +194,7 @@ export function Collaborators({
         onConfirm={async () => {
           if (!removing) return;
           setPending(true);
-          const r = await removeCollaborator({ collabId: removing });
+          const r = await settle(removeCollaborator({ collabId: removing }));
           setPending(false);
           setRemoving(null);
           done(r.ok ? "Collaborator removed." : "Couldn't remove them, try again.", !r.ok);
@@ -182,6 +207,7 @@ export function Collaborators({
 /** For a collaborator: tick which of THEIR Hackatime projects are their work on this project. */
 export function MyHackatime({ self, stats, projectId }: { self: Collaborator | undefined; stats: HtStats | null; projectId: number }) {
   const [picked, setPicked] = useState<string[]>(self?.hackatimeProjects ?? []);
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   if (!self) return <p className="text-sm text-faint">Couldn&apos;t load your collaborator info.</p>;
   if (!stats || !stats.connected)
@@ -211,14 +237,18 @@ export function MyHackatime({ self, stats, projectId }: { self: Collaborator | u
       </div>
       <Button
         className="mt-2"
+        disabled={saving}
         onClick={async () => {
-          const r = await saveCollabHackatime({ collabId: String(self.id), hackatimeProjects: picked });
+          setSaving(true);
+          setMsg(null);
+          const r = await settle(saveCollabHackatime({ collabId: String(self.id), hackatimeProjects: picked }));
+          setSaving(false);
           setMsg(r.ok ? { text: "Saved!" } : { text: "Couldn't save, try again.", bad: true });
         }}
       >
-        SAVE
+        {saving ? "SAVING..." : "SAVE"}
       </Button>
-      {msg ? <span className={cn(hint(msg.bad ? "bad" : "ok"), "ml-2")}>{msg.text}</span> : null}
+      {msg ? <span role={msg.bad ? "alert" : "status"} className={cn(hint(msg.bad ? "bad" : "ok"), "ml-2")}>{msg.text}</span> : null}
     </div>
   );
 }

@@ -24,7 +24,7 @@ const text = join(
   "[&_.lead]:text-[19px] [&_.lead]:leading-[1.6] [&_.lead]:text-ink",
   "[&_:is(b,strong)]:font-semibold [&_:is(b,strong)]:text-ink",
   "[&_a]:text-ink [&_a]:underline [&_a]:decoration-accent [&_a]:decoration-2 [&_a]:underline-offset-[3px]",
-  "[&_a:hover]:bg-accent [&_a:hover]:text-panel-deep",
+  "[&_a:hover]:bg-accent [&_a:hover]:text-btn-ink",
   "[&_hr]:my-[32px] [&_hr]:border-x-0 [&_hr]:border-b-0 [&_hr]:border-t-2 [&_hr]:border-stroke",
 );
 

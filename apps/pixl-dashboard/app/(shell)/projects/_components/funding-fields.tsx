@@ -51,17 +51,18 @@ export function HardwareFields({
             kind="image"
             disabled={locked || form.cartUrls.length >= 20}
             label="ADD SCREENSHOT"
-            onUploaded={(url) => set({ cartUrls: [...form.cartUrls, url] })}
+            onUploaded={(url) => set((f) => ({ cartUrls: [...f.cartUrls, url] }))}
           />
           {form.cartUrls.length ? (
             <div className="mt-2 flex flex-wrap gap-2">
               {form.cartUrls.map((u, i) => (
                 <div key={`${u}-${i}`} className={cn(panelDeep, "flex flex-col items-center gap-1 p-1")}>
-                  <SafeImage player src={u} className="h-16 w-24 object-cover" />
+                  <SafeImage player src={u} alt={`Cart screenshot ${i + 1}`} className="h-16 w-24 object-cover" />
                   {!locked ? (
                     <button
                       type="button"
                       className={cn(smallButton, "py-0")}
+                      aria-label={`Remove cart screenshot ${i + 1}`}
                       onClick={() => set({ cartUrls: form.cartUrls.filter((_, j) => j !== i) })}
                     >
                       REMOVE
@@ -74,8 +75,10 @@ export function HardwareFields({
             <span className={hint()}>Screenshot your cart(s) at the final step, shipping included. At least one required.</span>
           )}
         </Row>
-        <Row label="AMOUNT NEEDED (USD)">
+        <Row label="AMOUNT NEEDED (USD)" htmlFor="f-funding">
           <input
+            id="f-funding"
+            inputMode="decimal"
             className={field}
             type="number"
             min={0}

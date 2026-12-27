@@ -1,20 +1,19 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useLocale } from "./LocaleProvider";
 import { Stat } from "./StatsBand";
+import { useVideoPlayback } from "./use-video-playback";
 
 const videos = [
-  "/step-1.mp4",
-  "/step-2.mp4",
-  // Cloudflare cached a 404 for the bare path from before this file existed
-  // (s-maxage=31536000 on the edge), so the URL needs to change to bust it -
-  // bumping this query param is now the way to force a fresh edge fetch.
-  "/step-3.mp4?v=1#t=0.5",
-  "/step-4.mp4",
-  "/step-5.mp4",
+  // Cloudflare keeps these for a year (s-maxage=31536000 on the edge), so a
+  // changed clip needs a new file name.
+  "/step-1-v2.mp4",
+  "/step-2-v2.mp4",
+  "/step-3-v2.mp4",
 ];
+const posters = ["/step-1-poster.webp", "/step-2-poster.webp", "/step-3-poster.webp"];
 
 const containerVariants = {
   hidden: {},
@@ -40,21 +39,12 @@ function VideoCard({ s, t }: { s: any; t: any }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const comingSoon = s.step >= 4;
 
-  useEffect(() => {
-    const isTouch = window.matchMedia("(hover: none)").matches;
-    if (isTouch && !comingSoon) videoRef.current?.play();
-  }, [comingSoon]);
+  useVideoPlayback(videoRef, !comingSoon);
 
   return (
     <motion.div
       variants={cardVariants}
       className="flex flex-col gap-2 text-left"
-      onPointerEnter={(e) => {
-        if (!comingSoon && e.pointerType === "mouse") videoRef.current?.play();
-      }}
-      onPointerLeave={(e) => {
-        if (!comingSoon && e.pointerType === "mouse") videoRef.current?.pause();
-      }}
     >
       <div className="relative border-2 border-black aspect-square overflow-hidden bg-black shadow-[4px_4px_0px_#000] hover:shadow-[8px_8px_0px_#000] hover:-translate-y-2 hover:-translate-x-2 transition-all">
         <span
@@ -66,8 +56,10 @@ function VideoCard({ s, t }: { s: any; t: any }) {
         <video
           ref={videoRef}
           src={s.video}
-          preload="auto"
-          autoPlay={!comingSoon}
+          poster={posters[s.step - 1]}
+          preload="none"
+          aria-hidden="true"
+          tabIndex={-1}
           muted
           loop
           playsInline

@@ -61,7 +61,7 @@ function Body({ me, prefill }: { me: ReferralMe; prefill: string }) {
           <CopyButton text={me.code} label="COPY CODE" />
         </div>
         <div className={cn(codeRow, "mt-3")}>
-          <span className={cn(box, "min-w-0 flex-1 overflow-x-auto px-[14px] py-[10px] text-[13px] whitespace-nowrap text-dim")}>{link}</span>
+          <span tabIndex={0} role="group" aria-label="Your referral link" className={cn(box, "min-w-0 flex-1 overflow-x-auto px-[14px] py-[10px] text-[13px] whitespace-nowrap text-dim")}>{link}</span>
           <CopyButton text={link} label="COPY LINK" />
         </div>
         <p className={note}>

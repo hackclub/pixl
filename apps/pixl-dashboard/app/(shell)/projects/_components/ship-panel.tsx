@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Button, label, Notice } from "@/components/ui/primitives";
 import { goTo } from "@/components/use-action";
 import { startAuthFlow } from "@/lib/actions/flows";
+import { settle } from "@/lib/settle";
 import { checkProjectReadme, shipProject, unshipProject } from "../actions";
 import { hcaRecheckCopy, projectError, trialHoursCopy } from "../errors";
 import type { ActionDetails } from "@/lib/guarded-action-core";
@@ -133,7 +134,7 @@ export function ShipPanel({
       setDialog(null);
       return setMsg({ tone: "bad", text: "Couldn't save your edits, so nothing was shipped." });
     }
-    const r = await shipProject({
+    const r = await settle(shipProject({
       id: project.id,
       otherYsws: form.otherYsws,
       eligibilityAttested: eligible,
@@ -142,7 +143,7 @@ export function ShipPanel({
       ...(form.otherYsws ? { otherYswsNotes: form.otherYswsNotes.trim() } : {}),
       sidequestId: Number(form.sidequestId) || 0,
       ...(acceptNoTrialPrize ? { acceptNoTrialPrize: true } : {}),
-    });
+    }));
     setPending(false);
     if (r.ok) {
       setDialog(null);
@@ -160,9 +161,12 @@ export function ShipPanel({
 
   async function flow(name: "verify-address" | "resync") {
     setPending(true);
-    const r = await startAuthFlow({ name, returnTo: `/projects/${project.id}` });
+    const r = await settle(startAuthFlow({ name, returnTo: `/projects/${project.id}` }));
     setPending(false);
-    if (!r.ok || !goTo(r.data.url)) setMsg({ tone: "bad", text: projectError(r.ok ? "flow_failed" : r.error) });
+    if (r.ok && goTo(r.data.url)) return;
+    // The message sits under the dialog, so close it.
+    setDialog(null);
+    setMsg({ tone: "bad", text: projectError(r.ok ? "flow_failed" : r.error) });
   }
 
   function unship() {
@@ -171,7 +175,7 @@ export function ShipPanel({
 
   async function doUnship() {
     setPending(true);
-    const r = await unshipProject({ id: project.id });
+    const r = await settle(unshipProject({ id: project.id }));
     setPending(false);
     setDialog(null);
     if (!r.ok) return setMsg({ tone: "bad", text: projectError(r.error) });
@@ -191,7 +195,10 @@ export function ShipPanel({
         <div className="flex flex-col gap-[4px] text-[14px]">
           {items.map((i) => (
             <div key={i.label}>
-              <span className={i.ok ? "font-bold text-good" : "font-bold text-bad"}>{i.ok ? "+" : "-"}</span> {i.label}
+              <span aria-hidden className={i.ok ? "font-bold text-good" : "font-bold text-bad"}>
+                {i.ok ? "+" : "-"}
+              </span>
+              <span className="sr-only">{i.ok ? "Done:" : "Missing:"}</span> {i.label}
             </div>
           ))}
         </div>
@@ -200,10 +207,10 @@ export function ShipPanel({
           hours, so an empty journal is the fastest way to get deflated.
         </p>
         {!inReview ? (
-          <div className="rounded border border-ink/20 p-3">
+          <div className="border-2 border-stroke bg-panel-deep p-3">
             <strong className="text-[12px]">README PRE-CHECK</strong>
-            <p className={hint()}>Your GitHub README needs 100+ explanatory words. Images, badges, links, and code don't count.</p>
-            <p className={readmeCheck?.status === "passed" ? "text-sm font-bold text-good" : "text-sm text-dim"}>
+            <p className={hint()}>Your GitHub README needs 100+ explanatory words. Images, badges, links, and code don&apos;t count.</p>
+            <p role="status" className={readmeCheck?.status === "passed" ? "text-sm font-bold text-good" : "text-sm text-dim"}>
               {!repoUrl
                 ? "Add your repo URL to see the README check."
                 : !readmeCheck
@@ -239,8 +246,11 @@ export function ShipPanel({
         </label>
         {!inReview ? (
           <div>
-            <span className={label}>NOTE TO REVIEWER (optional)</span>
+            <label className={label} htmlFor="s-note">
+              NOTE TO REVIEWER (optional)
+            </label>
             <CountedTextarea
+              id="s-note"
               value={note}
               onChange={setNote}
               max={2000}
@@ -269,7 +279,7 @@ export function ShipPanel({
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <Button id="s-ship" disabled={pending} onClick={tryShip}>
-              {pending ? "SHIPPING..." : form.isUpdate ? "SHIP UPDATE" : "SHIP FOR REVIEW"}
+              {pending ? "CHECKING..." : form.isUpdate ? "SHIP UPDATE" : "SHIP FOR REVIEW"}
             </Button>
             <span className={hint()}>Shipping saves your edits first.</span>
           </div>

@@ -589,7 +589,9 @@ router.get("/api/shop/items", async (req, res) => {
   }
 
   applyDiscount(items);
-  res.json({ ok: true, items, xp, claimed, region, sessionExpired });
+  // Lets the item page say so up front instead of after address and phone.
+  const closed = shopClosedFor(session?.slackId);
+  res.json({ ok: true, items, xp, claimed, region, sessionExpired, closed });
 });
 
 // Switch which regional catalog the player shops from.

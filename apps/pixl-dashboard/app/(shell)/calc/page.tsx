@@ -44,7 +44,7 @@ function Stats({ s }: { s: PayoutStats }) {
 const calcCard = "relative mt-[22px] border-2 border-stroke bg-panel p-5";
 const cardH = "mb-3.5 text-base tracking-[1px] text-gold";
 const note = "mt-[18px] text-[12.5px] leading-[1.55] text-faint [&_b]:text-ink";
-const miniNote = "mt-2.5 text-[11.5px] leading-normal text-faint opacity-80";
+const miniNote = "mt-2.5 text-[11.5px] leading-normal text-faint";
 const sticker = "pointer-events-none absolute select-none [image-rendering:pixelated]";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);

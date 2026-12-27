@@ -28,6 +28,17 @@ describe("nextStep", () => {
     expect(nextStep([]).href).toBe("/docs/first-project");
   });
 
+  test("later review stages count as in review too", () => {
+    expect(nextStep([{ name: "Deep in", status: "fraud_review" }]).h).toBe("You're in the review queue");
+  });
+
+  test("after submissions close, nothing points at a new or draft project", () => {
+    expect(nextStep([], false).href).toBe("/explore");
+    expect(nextStep([{ name: "WIP", status: "draft" }], false).href).toBe("/explore");
+    expect(nextStep([{ name: "In review", status: "shipped" }], false).b).toBe("OPEN");
+    expect(nextStep([{ name: "Fixer", status: "needs_changes" }], false).h).toBe("Fix up Fixer");
+  });
+
   test("everything approved: invites starting a new one", () => {
     const projects: Project[] = [{ name: "Done", status: "approved" }];
     expect(nextStep(projects).h).toBe("Start your next project");

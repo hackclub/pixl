@@ -127,3 +127,15 @@ export function optionSummary(item: ShopItem, picks: Record<number, string>, con
     })
     .join(" · ");
 }
+
+export const MAX_QUANTITY = 999;
+
+/** A typed quantity, or null while the text isn't one yet ("" or "0"). */
+export function parseQuantity(text: string): number | null {
+  const n = Number(text);
+  return text.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= MAX_QUANTITY ? n : null;
+}
+
+export function stepQuantity(current: number, by: number): number {
+  return Math.min(MAX_QUANTITY, Math.max(1, current + by));
+}

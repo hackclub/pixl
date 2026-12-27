@@ -69,7 +69,7 @@ export function EntryList({ initial }: { initial: SttEntry[] }) {
                   className={cn(
                     voteBtn,
                     "hover:border-accent",
-                    e.votedByMe && "border-accent bg-accent text-panel-deep",
+                    e.votedByMe && "border-accent bg-accent text-btn-ink",
                   )}
                   disabled={busy !== null}
                   aria-pressed={e.votedByMe}

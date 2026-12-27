@@ -1,7 +1,9 @@
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import { RouteProgress } from "@/components/route-progress";
+import { MAIN_ID, SkipLink } from "@/components/skip-link";
 import { wrap } from "@/components/ui/primitives";
+import { cn } from "@/lib/cn";
 import { serverApi, serverGet } from "@/lib/server-api";
 import { getSession } from "@/lib/session";
 import { sessionRejected } from "@/lib/session-expiry";
@@ -50,27 +52,31 @@ export default async function ShellLayout({ children }: { children: React.ReactN
       <Suspense>
         <RouteProgress />
       </Suspense>
+      <SkipLink />
       <ShellNav
         game={GAME_URL}
         displayName={session.displayName}
-        pixels={wallet ? Math.round(wallet.pixels) : 0}
-        re={wallet ? Math.round(wallet.re) : 0}
-        communityRe={events ? Math.round(events.community_re) : 0}
+        pixels={wallet ? Math.round(wallet.pixels) : null}
+        re={wallet ? Math.round(wallet.re) : null}
+        communityRe={events ? Math.round(events.community_re) : null}
         npsPending={!!npsWave}
       />
       {/* Clears the fixed sidebar and top rail (a bottom dock under 900px). */}
       <div className="pt-[54px] pl-(--sidebar) max-[900px]:pb-[64px] max-[900px]:pl-0">
-        <div className="px-[20px]">
+        <aside aria-label="Announcements" className="px-[20px]">
           {npsWave ? <NpsReminder wave={npsWave} /> : null}
           <DeadlineBanner
             deadline={config.submissionDeadline}
             label={formatDate(submissionDeadline)}
             shopCloses={config.shopClosingDate}
             shopLabel={`${formatDate(shopClosingDate)} at 15:00 UTC`}
+            serverNow={new Date().toISOString()}
           />
           <PromoBanner />
-        </div>
-        <main className={wrap}>{children}</main>
+        </aside>
+        <main id={MAIN_ID} tabIndex={-1} className={cn(wrap, "outline-none")}>
+          {children}
+        </main>
       </div>
     </>
   );

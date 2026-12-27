@@ -4,7 +4,7 @@
 // toggles, region switch. All filtering is over the server's item list.
 import Image from "next/image";
 import { useMemo, useState } from "react";
-import { autoGrid, divider, emptyNote, field, Notice, selectField } from "@/components/ui/primitives";
+import { Button, autoGrid, divider, emptyNote, field, Notice, selectField } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { useAction } from "@/components/use-action";
 import { saveItem, unsaveItem } from "./actions";
@@ -42,6 +42,7 @@ export function ShopBrowser({
   beaconProjects,
   initialBeaconOnly,
   rates,
+  closed,
 }: {
   items: ShopItem[];
   xp: number;
@@ -54,6 +55,8 @@ export function ShopBrowser({
   beaconProjects: number | null;
   initialBeaconOnly: boolean;
   rates: EarnRates | null;
+  /** The closing date has passed for this player: browse only. */
+  closed: boolean;
 }) {
   const [items, setItems] = useState(initialItems);
   const [q, setQ] = useState("");
@@ -112,9 +115,25 @@ export function ShopBrowser({
   }
 
   const err = save.error || unsave.error;
+  const shown = list.length + trophies.length;
+  const filtered = !!needle || tier !== "all" || category !== "all" || unlockedOnly || savedOnly || beaconOnly;
+
+  function clearFilters() {
+    setQ("");
+    setTier("all");
+    setCategory("all");
+    setUnlockedOnly(false);
+    setSavedOnly(false);
+    setBeaconOnly(false);
+  }
 
   return (
     <div>
+      {closed ? (
+        <Notice className="mb-[14px]">
+          <strong>The shop is closed.</strong> You can still look around, but new orders can&apos;t be placed.
+        </Notice>
+      ) : null}
       <Notice className="mb-[14px]">
         Heads up: the photo is a representative example, not a guarantee. For hardware items especially, the exact brand
         or model you receive may differ based on what&apos;s actually available in your region.
@@ -141,7 +160,7 @@ export function ShopBrowser({
             </p>
           </div>
           {hasBeaconItems ? (
-            <button type="button" className={tierBtn(beaconOnly)} onClick={() => setBeaconOnly((v) => !v)}>
+            <button type="button" className={tierBtn(beaconOnly)} aria-pressed={beaconOnly} onClick={() => setBeaconOnly((v) => !v)}>
               {beaconOnly ? "SHOW ALL ITEMS" : "SHOW BEACON REWARDS"}
             </button>
           ) : null}
@@ -166,30 +185,41 @@ export function ShopBrowser({
         <RegionSelect region={region} />
       </div>
 
-      <div className={tiersRow}>
+      <div className={tiersRow} role="group" aria-label="Price and status filters">
         {TIERS.map(([v, l]) => (
-          <button key={v} type="button" className={tierBtn(tier === v)} onClick={() => setTier(v)}>
+          <button key={v} type="button" className={tierBtn(tier === v)} aria-pressed={tier === v} onClick={() => setTier(v)}>
             {l}
           </button>
         ))}
-        <button type="button" className={tierBtn(unlockedOnly)} onClick={() => setUnlockedOnly((v) => !v)}>
+        <button type="button" className={tierBtn(unlockedOnly)} aria-pressed={unlockedOnly} onClick={() => setUnlockedOnly((v) => !v)}>
           UNLOCKED ONLY
         </button>
-        <button type="button" className={tierBtn(savedOnly)} onClick={() => setSavedOnly((v) => !v)}>
+        <button type="button" className={tierBtn(savedOnly)} aria-pressed={savedOnly} onClick={() => setSavedOnly((v) => !v)}>
           ★ SAVED
         </button>
         {hasBeaconItems ? (
-          <button type="button" className={tierBtn(beaconOnly)} onClick={() => setBeaconOnly((v) => !v)}>
+          <button type="button" className={tierBtn(beaconOnly)} aria-pressed={beaconOnly} onClick={() => setBeaconOnly((v) => !v)}>
             BEACON REWARDS
           </button>
         ) : null}
       </div>
-      <div className={tiersRow}>
+      <div className={tiersRow} role="group" aria-label="Category">
         {CATEGORIES.map(([v, l]) => (
-          <button key={v} type="button" className={tierBtn(category === v)} onClick={() => setCategory(v)}>
+          <button key={v} type="button" className={tierBtn(category === v)} aria-pressed={category === v} onClick={() => setCategory(v)}>
             {l}
           </button>
         ))}
+      </div>
+
+      <div className="mb-[12px] flex min-h-[24px] flex-wrap items-center gap-[12px] text-[13px] text-dim">
+        <span role="status">
+          {shown} item{shown === 1 ? "" : "s"}
+        </span>
+        {filtered && shown > 0 ? (
+          <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={clearFilters}>
+            Clear filters
+          </button>
+        ) : null}
       </div>
 
       {err ? <Notice tone="bad" className="mb-4">Couldn&apos;t update that save: {err}</Notice> : null}
@@ -197,7 +227,7 @@ export function ShopBrowser({
       {trophies.length > 0 ? (
         <>
           <div className="mt-[8px] mb-[16px] flex flex-wrap items-baseline gap-[12px]">
-            <span className="font-pixel text-[18px] tracking-[1px] text-teal">✦ RESTORATION REWARDS</span>
+            <span className="font-pixel text-[18px] tracking-[1px] text-teal"><span aria-hidden="true">✦</span> RESTORATION REWARDS</span>
             <span className="text-[12.5px] text-faint">Earned by leveling up, not for sale</span>
           </div>
           <div className={autoGrid}>
@@ -217,8 +247,17 @@ export function ShopBrowser({
         </div>
       ) : null}
 
-      {list.length + trophies.length === 0 ? (
-        <div className={emptyNote}>NOTHING ON THESE SHELVES.<br />TRY ANOTHER FILTER.</div>
+      {shown === 0 ? (
+        <div className={emptyNote}>
+          NOTHING ON THESE SHELVES.
+          {filtered ? (
+            <div className="mt-4">
+              <Button variant="dark" onClick={clearFilters}>
+                CLEAR FILTERS
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

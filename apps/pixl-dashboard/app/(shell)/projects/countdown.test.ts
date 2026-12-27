@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatCountdown, timeLeft } from "./countdown";
+import { formatCountdown, timeLeft, creationClosed } from "./countdown";
 
 const deadline = new Date("2026-11-20T23:59:59Z");
 
@@ -19,4 +19,10 @@ describe("formatCountdown", () => {
   test("pads hours, minutes and seconds", () => {
     expect(formatCountdown({ days: 3, hours: 4, minutes: 5, seconds: 6 })).toBe("3d 04h 05m 06s");
   });
+});
+
+test("creationClosed flips right after the deadline, like apps/server's projectCreationClosed", () => {
+  const deadline = new Date("2026-11-20T23:59:59Z");
+  expect(creationClosed(new Date("2026-11-20T23:59:59Z"), deadline)).toBe(false);
+  expect(creationClosed(new Date("2026-11-21T00:00:00Z"), deadline)).toBe(true);
 });

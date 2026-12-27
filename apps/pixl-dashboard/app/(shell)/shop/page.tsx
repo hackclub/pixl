@@ -37,6 +37,7 @@ export default async function ShopPage({
           beaconProjects={wallet ? Number(wallet.beaconProjects ?? 0) : null}
           initialBeaconOnly={sp.beacon === "1"}
           rates={earnRates()}
+          closed={data.closed === true}
         />
       ) : (
         <EmptyNote>COULDN&apos;T REACH THE SHOP SERVER.<br />TRY AGAIN IN A BIT.</EmptyNote>

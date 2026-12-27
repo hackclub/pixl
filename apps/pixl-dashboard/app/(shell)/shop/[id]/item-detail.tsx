@@ -16,6 +16,7 @@ import { AffordBar, DetailPrice, LimitedChips } from "./detail-bits";
 import { Checkout, firstStep, type CheckoutEligibility, type CheckoutStep } from "./checkout";
 import { configImage, configTotal, optionSummary, resolvePicks, stockChoice, stockOk } from "./item-lib";
 import { Configurator, PlainOptions } from "./option-pickers";
+import { Quantity } from "./quantity";
 import type { EarnRates } from "../../calc/estimates";
 import { hoursHint } from "../hours-hint";
 import { priceState } from "./price-state";
@@ -34,11 +35,7 @@ import {
   smallCaps,
 } from "../shop-styles";
 
-const stepBtn = "w-[34px] border-2 border-stroke bg-panel-2 font-bold disabled:opacity-40";
-
 export type { CheckoutEligibility };
-
-const clampQty = (n: number) => (Number.isFinite(n) ? Math.max(1, Math.min(999, Math.round(n))) : 1);
 
 export function ItemDetail({
   item,
@@ -48,6 +45,7 @@ export function ItemDetail({
   eligibility,
   verifyReturn,
   rates,
+  shopClosed,
 }: {
   item: ShopItem;
   xp: number;
@@ -57,6 +55,8 @@ export function ItemDetail({
   verifyReturn: "ok" | "failed" | null;
   /** Per-hour earn rates computed server side (calc/estimates.ts). */
   rates: EarnRates | null;
+  /** The server would refuse an order from this player (closing date passed). */
+  shopClosed: boolean;
 }) {
   const router = useRouter();
   const [rawPicks, setPicks] = useState<Record<number, string>>({});
@@ -78,6 +78,9 @@ export function ItemDetail({
   const inStock = stockOk(item, picks, quantity);
   const total = isConfig ? configTotal(item, config) : Number(item.price) * quantity;
   const ps = priceState({ item, pixels, total, quantity, inStock });
+  // Also flips when the shop closes while the page is open.
+  const [refused, setRefused] = useState(false);
+  const closed = shopClosed || refused;
   const browsable = !item.locked || (item.beacon_locked && !item.manual_locked && Number(item.price) > 0);
   const hasStock = !isConfig && !!item.stock?.length;
 
@@ -88,12 +91,20 @@ export function ItemDetail({
     if (verifyReturn === "ok") setStep(firstStep(false));
   }, [verifyReturn, item.id, router]);
 
-  // Live stock: re-render from the server so "12 LEFT" stays current.
+  // Live stock: re-render from the server so "12 LEFT" stays current. Only
+  // while someone is looking: a refresh re-runs every request on the page.
   useEffect(() => {
-    if (!hasStock) return;
-    const t = setInterval(() => router.refresh(), 15000);
-    return () => clearInterval(t);
-  }, [hasStock, router]);
+    if (!hasStock || closed) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") router.refresh();
+    };
+    const t = setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [hasStock, closed, router]);
 
   if (isTrophy(item)) return <TrophyDetail item={item} xp={xp} claimed={claimed} />;
 
@@ -138,6 +149,8 @@ export function ItemDetail({
       setStep("address");
     } else if (r.error === "sold_out") {
       router.refresh();
+    } else if (r.error === "shop_closed") {
+      setRefused(true);
     }
   }
 
@@ -146,6 +159,7 @@ export function ItemDetail({
       <div className={detailRow}>
         <div className={detailImg}>
           <SafeImage
+            priority
             src={isConfig ? configImage(item, config) : item.image_url}
             className={slotImg}
             fallback={<span className={imgPlaceholder} />}
@@ -207,7 +221,7 @@ export function ItemDetail({
             <PlainOptions item={item} picks={picks} onPick={(g, c) => setPicks({ ...picks, [g]: c })} />
           ) : null}
 
-          {browsable ? (
+          {browsable && !closed ? (
             <div>
               <label className={smallCaps} htmlFor="note-input">
                 NOTE TO FULFILLER (OPTIONAL)
@@ -226,33 +240,17 @@ export function ItemDetail({
 
           <AffordBar pct={ps.pct} label={ps.affordLabel} />
 
-          {browsable && !isConfig ? (
-            <div className="flex items-center gap-[10px]">
-              <span className={smallCaps}>QTY</span>
-              <div className="flex">
-                <button type="button" className={stepBtn} disabled={quantity <= 1} onClick={() => setQuantity(clampQty(quantity - 1))}>
-                  -
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={999}
-                  inputMode="numeric"
-                  aria-label="Quantity"
-                  className="w-[64px] border-y-2 border-stroke bg-panel text-center text-ink"
-                  value={quantity}
-                  onChange={(e) => setQuantity(clampQty(Number(e.target.value)))}
-                />
-                <button type="button" className={stepBtn} disabled={quantity >= 999} onClick={() => setQuantity(clampQty(quantity + 1))}>
-                  +
-                </button>
-              </div>
-            </div>
+          {browsable && !isConfig && !closed ? (
+            <Quantity value={quantity} onChange={setQuantity} />
           ) : null}
 
           {notice ? <Notice tone={notice.startsWith("Couldn't") ? "bad" : "good"}>{notice}</Notice> : null}
           {buy.error || save.error || unsave.error ? (
             <Notice tone="bad">{buy.error || save.error || unsave.error}</Notice>
+          ) : null}
+
+          {closed && !bought ? (
+            <Notice>The shop is closed, so new orders can&apos;t be placed. Orders you already made are on your orders page.</Notice>
           ) : null}
 
           <div className={btnRow}>
@@ -262,13 +260,18 @@ export function ItemDetail({
               </Link>
             ) : (
               <Button
-                disabled={ps.buyDisabled || buy.pending}
+                disabled={closed || ps.buyDisabled || buy.pending}
                 onClick={() => setStep(firstStep(!!item.beacon_locked))}
               >
-                {buy.pending ? "BUYING..." : item.beacon_locked ? "BUY WITH BEACON" : ps.buyLabel}
+                {buy.pending ? "BUYING..." : closed ? "SHOP CLOSED" : item.beacon_locked ? "BUY WITH BEACON" : ps.buyLabel}
               </Button>
             )}
-            <Button variant={saved ? "teal" : "dark"} onClick={toggleSave}>
+            <Button
+              variant={saved ? "teal" : "dark"}
+              aria-pressed={saved}
+              disabled={save.pending || unsave.pending}
+              onClick={toggleSave}
+            >
               {saved ? "★ SAVED" : "☆ SAVE"}
             </Button>
             <Link className={buttonVariants({ variant: "dark" })} href="/shop">
@@ -282,6 +285,7 @@ export function ItemDetail({
         setStep={setStep}
         itemId={item.id}
         itemName={item.name}
+        order={{ summary: [quantity > 1 && !isConfig ? `${quantity} ×` : "", item.name].filter(Boolean).join(" "), option: summary, total, balance: pixels }}
         beaconAvailable={item.beaconAvailable ?? 0}
         eligibility={eligibility}
         pending={buy.pending}

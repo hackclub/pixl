@@ -12,14 +12,14 @@ const fmt = (n: unknown) => Math.round(Number(n) || 0).toLocaleString("en-US");
 export function Ticket({ p, projectCount }: { p: PlayerProfile["player"]; projectCount: number }) {
   const year = joinedYear(p.created_at);
   return (
-    <div className="relative my-[13px] h-[599px] w-[460px] bg-[url(/img/ticket_frame_trials.png)] bg-[length:460px_599px] bg-no-repeat max-[520px]:[zoom:.68]">
+    <div className="relative my-[13px] h-[599px] w-[460px] bg-[url(/img/ticket_frame_trials.png)] bg-[length:460px_599px] bg-no-repeat max-[520px]:[zoom:.68] max-[352px]:[zoom:.6]">
       <div className="absolute top-[57.6px] left-7 flex h-[77.4px] w-[278px] items-center overflow-hidden">
-        <span
+        <h1
           className={cn(
             "truncate font-pixel text-[25px] tracking-[.5px] text-white",
             "[text-shadow:1.5px_0_var(--stroke),-1.5px_0_var(--stroke),0_1.5px_var(--stroke),0_-1.5px_var(--stroke)]",
           )}
-        >{p.display_name}</span>
+        >{p.display_name}</h1>
       </div>
       <div className="absolute top-[177px] left-[49.5px] h-[150px] w-[148.5px] overflow-hidden">
         <Avatar name={p.display_name} url={p.avatar_url} className="size-full border-0 text-[60px]" />

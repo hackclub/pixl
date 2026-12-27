@@ -94,3 +94,10 @@ function host(url: string): string | null {
 }
 export const isVideoUrl = (url: string) => VIDEO_HOSTS.includes(host(url) ?? "");
 export const isDesignViewerUrl = (url: string) => ["kicanvas.org", "printables.com", "cad.onshape.com", "onshape.com"].includes(host(url) ?? "");
+
+/** Puts an uploaded image on its own line at `pos` in a journal entry. */
+export function insertImage(text: string, pos: number, url: string): string {
+  const at = Math.min(Math.max(pos, 0), text.length);
+  const before = text.slice(0, at);
+  return `${before}${before && !before.endsWith("\n") ? "\n" : ""}![screenshot](${url})\n${text.slice(at)}`;
+}

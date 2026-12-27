@@ -1,8 +1,9 @@
 "use client";
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
 import { motion } from "framer-motion";
 import { useLocale } from "./LocaleProvider";
 import { Crew } from "./Crew";
+import { useVideoPlayback } from "./use-video-playback";
 import { Stat } from "./StatsBand";
 import { useEnded } from "./EndedProvider";
 import { config } from "@/app/_generated/config";
@@ -21,48 +22,21 @@ export function Hero() {
   const p = dict.phantom;
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  useLayoutEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.defaultMuted = true;
-    video.muted = true;
-
-    function tryPlay() {
-      video?.play().catch(() => {});
-    }
-
-    tryPlay();
-    video.addEventListener("canplay", tryPlay);
-
-    const events = ["pointerdown", "touchstart", "keydown", "scroll"];
-    function onInteract() {
-      tryPlay();
-      if (video && !video.paused) {
-        events.forEach((e) => window.removeEventListener(e, onInteract));
-      }
-    }
-    events.forEach((e) =>
-      window.addEventListener(e, onInteract, { passive: true }),
-    );
-
-    return () => {
-      video.removeEventListener("canplay", tryPlay);
-      events.forEach((e) => window.removeEventListener(e, onInteract));
-    };
-  }, []);
+  useVideoPlayback(videoRef);
 
   return (
     <div className="relative min-h-screen">
       <video
         ref={videoRef}
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-        autoPlay
         muted
         loop
         playsInline
         disablePictureInPicture
         disableRemotePlayback
-        preload="auto"
+        aria-hidden="true"
+        tabIndex={-1}
+        preload="none"
         poster="/hero-bg-poster.webp"
       >
         <source

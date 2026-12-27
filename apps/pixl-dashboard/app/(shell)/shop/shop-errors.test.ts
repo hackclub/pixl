@@ -19,6 +19,10 @@ describe("shopError", () => {
 });
 
 describe("server security codes", () => {
+  test("shop_closed says so plainly", () => {
+    expect(shopError("shop_closed")).toContain("The shop is closed");
+  });
+
   test("unsupported_country points to #pixl-help instead of a region switch", () => {
     const msg = shopError("unsupported_country");
     expect(msg).toContain("#pixl-help");

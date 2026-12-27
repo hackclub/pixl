@@ -23,7 +23,7 @@ const buttonBase = cva(
         dark: "bg-button-dark text-button-dark-ink hover:bg-[color-mix(in_srgb,var(--button-dark)_82%,#fff)] hover:text-button-dark-ink",
         ghost: "bg-transparent text-ink hover:bg-panel-2 hover:text-ink disabled:hover:bg-transparent",
         teal: "bg-teal text-btn-ink hover:bg-(--teal-hover) disabled:hover:bg-teal",
-        red: "bg-bad text-panel-deep hover:bg-[color-mix(in_srgb,var(--bad)_85%,#fff)] disabled:hover:bg-bad",
+        red: "bg-bad text-btn-ink hover:bg-[color-mix(in_srgb,var(--bad)_85%,#fff)] disabled:hover:bg-bad",
       },
       size: { default: "", sm: "px-3 py-1 text-xs" },
     },
@@ -49,7 +49,7 @@ export const railButton = cn(
   "inline-flex size-[32px] shrink-0 items-center justify-center rounded-none cursor-px",
   "border-2 border-r-4 border-b-4 border-stroke bg-panel text-ink",
   "font-pixel text-[15px] font-bold leading-none",
-  "transition-[background-color,color] duration-[130ms] hover:bg-accent hover:text-panel-deep",
+  "transition-[background-color,color] duration-[130ms] hover:bg-accent hover:text-btn-ink",
   "[&_svg]:size-[16px] [&_svg]:[image-rendering:pixelated]",
 );
 
@@ -65,7 +65,9 @@ export const card = cn(
 );
 
 export const field = cn(
-  "w-full rounded-none border-2 border-stroke bg-panel px-[14px] py-[10px] font-sans text-[15px] text-ink outline-none",
+  "w-full rounded-none border-2 border-stroke bg-panel px-[14px] py-[10px] font-sans text-[15px] text-ink",
+  // iOS zooms the whole page into any focused field under 16px.
+  "pointer-coarse:text-[16px]",
   "transition-[box-shadow,transform] duration-[130ms] placeholder:text-muted",
   "focus:-translate-x-px focus:-translate-y-px focus:shadow-drop",
 );
@@ -151,8 +153,8 @@ const badgeBase = cva(
         default: "bg-panel text-ink",
         gold: "bg-gold text-btn-ink",
         teal: "bg-teal text-btn-ink",
-        green: "bg-good text-ink",
-        red: "bg-bad text-panel-deep",
+        green: "bg-good text-btn-ink",
+        red: "bg-bad text-btn-ink",
       },
     },
     defaultVariants: { tone: "default" },

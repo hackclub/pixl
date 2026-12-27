@@ -29,12 +29,15 @@ function SidequestCard({
   l,
   tags,
   t,
+  copy,
 }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   l: any;
   tags: string[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   t: any;
+  /** The marquee's second copy: visible, but skipped by keyboard and screen readers. */
+  copy: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -42,6 +45,15 @@ function SidequestCard({
       className="flex flex-col border-2 border-black bg-[#fffaf7] w-80 shrink-0 group relative overflow-hidden cursor-pointer"
       style={{ boxShadow: `6px 6px 0px ${l.color}` }}
       onClick={() => setOpen((o) => !o)}
+      role="button"
+      tabIndex={copy ? -1 : 0}
+      aria-hidden={copy || undefined}
+      aria-expanded={open}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        setOpen((o) => !o);
+      }}
     >
       <div className="flex items-center justify-between px-5 py-4 border-b-2 border-black">
         <span
@@ -156,7 +168,7 @@ export function Sidequests() {
       <Marquee duration={24} className="gap-5" swallowClickAfterDrag>
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
         {[...levels, ...levels].map((l: any, i: number) => (
-          <SidequestCard key={i} l={l} tags={l.tags} t={t} />
+          <SidequestCard key={i} l={l} tags={l.tags} t={t} copy={i >= levels.length} />
         ))}
       </Marquee>
     </section>

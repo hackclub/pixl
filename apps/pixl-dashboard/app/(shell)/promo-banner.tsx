@@ -1,7 +1,8 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "@/components/use-reduced-motion";
+import { cn } from "@/lib/cn";
 import { PHANTOM_DATES } from "@/lib/phantom";
 import { PROMOS, PROMO_ROTATE_MS, nextPromoIndex, promoUrl, type Promo, type PromoId } from "@/lib/promos";
 
@@ -11,6 +12,8 @@ import { PROMOS, PROMO_ROTATE_MS, nextPromoIndex, promoUrl, type Promo, type Pro
 // becomes furniture. With more than one event in lib/promos.ts it shows the
 // next one every 10 seconds, holding still while the pointer or keyboard
 // focus is on it and for visitors who asked for less motion.
+// app/layout.tsx reads the same key before first paint and marks <html
+// data-promo="off">, which hides the strip (globals.css) with no flash.
 const DISMISS_KEY = "pixl_promo_banner_dismissed_v1";
 const MEDIUM = "dashboard_banner";
 
@@ -27,7 +30,9 @@ export function PromoBanner() {
   const [index, setIndex] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const reduceMotion = useReducedMotion() ?? false;
+  // The first event is there from the start; only a swap fades in.
+  const [swapped, setSwapped] = useState(false);
+  const reduceMotion = useReducedMotion();
   const count = PROMOS.length;
 
   useEffect(() => {
@@ -41,12 +46,16 @@ export function PromoBanner() {
   const rotating = count > 1 && !dismissed && !reduceMotion && !hovered && !focused;
   useEffect(() => {
     if (!rotating) return;
-    const timer = window.setInterval(() => setIndex((i) => nextPromoIndex(i, count)), PROMO_ROTATE_MS);
+    const timer = window.setInterval(() => {
+      setSwapped(true);
+      setIndex((i) => nextPromoIndex(i, count));
+    }, PROMO_ROTATE_MS);
     return () => window.clearInterval(timer);
   }, [rotating, count]);
 
   function dismiss() {
     setDismissed(true);
+    document.documentElement.dataset.promo = "off";
     try {
       window.localStorage.setItem(DISMISS_KEY, "1");
     } catch {
@@ -60,6 +69,7 @@ export function PromoBanner() {
 
   return (
     <section
+      data-promo-banner
       aria-label={`${promo.name}, a Hack Club event`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -69,31 +79,31 @@ export function PromoBanner() {
       }}
       className="relative mx-auto mt-3 max-w-[1120px] overflow-hidden border-2 border-stroke bg-[#0b0b0c] text-[#efeee9] shadow-[4px_4px_0_var(--stroke)]"
     >
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={promo.id}
-          initial={reduceMotion ? false : { opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={reduceMotion ? undefined : { opacity: 0 }}
-          transition={{ duration: 0.35, ease: "easeOut" }}
-        >
-          <View promo={promo} reduceMotion={reduceMotion} />
-        </motion.div>
-      </AnimatePresence>
+      <div key={promo.id} className={cn(swapped && "mo-swap")}>
+        <View promo={promo} reduceMotion={reduceMotion} />
+      </div>
 
       {count > 1 ? (
-        <div className="absolute bottom-2 right-2 z-20 flex gap-1.5" role="group" aria-label="Choose an event">
+        <div className="absolute right-1 bottom-1 z-20 flex" role="group" aria-label="Choose an event">
           {PROMOS.map((p, i) => (
             <button
               key={p.id}
               type="button"
-              onClick={() => setIndex(i)}
+              onClick={() => {
+                setSwapped(true);
+                setIndex(i);
+              }}
               aria-label={`Show ${p.name}`}
               aria-current={i === index ? "true" : undefined}
-              className={`size-2.5 border border-[#efeee9]/60 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#efeee9] ${
-                i === index ? "bg-[#efeee9]" : "bg-transparent hover:bg-[#efeee9]/40"
-              }`}
-            />
+              className="group flex size-6 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#efeee9]"
+            >
+              <span
+                className={cn(
+                  "size-2.5 border border-[#efeee9]/60 transition-colors",
+                  i === index ? "bg-[#efeee9]" : "group-hover:bg-[#efeee9]/40",
+                )}
+              />
+            </button>
           ))}
         </div>
       ) : null}

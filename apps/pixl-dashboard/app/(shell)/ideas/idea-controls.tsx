@@ -43,7 +43,8 @@ export function VoteGroup({ idea }: { idea: Idea }) {
             up.on && "border-gold bg-gold text-btn-ink",
           )}
           disabled={locked}
-          aria-label="Upvote this idea"
+          aria-label={`Upvote "${idea.title}"`}
+          aria-pressed={up.on}
           title={up.on ? "You upvoted this" : "Upvote this idea"}
           onClick={() => cast("up")}
         >
@@ -57,7 +58,8 @@ export function VoteGroup({ idea }: { idea: Idea }) {
             down.on && "border-bad bg-bad text-btn-ink",
           )}
           disabled={locked}
-          aria-label="Downvote this idea"
+          aria-label={`Downvote "${idea.title}"`}
+          aria-pressed={down.on}
           title={down.on ? "You downvoted this" : "Downvote this idea"}
           onClick={() => cast("down")}
         >
@@ -102,7 +104,7 @@ export function DeleteIdeaButton({
         pending={del.pending}
         onConfirm={confirm}
       >
-        {del.error ? <p className={inlineError}>Couldn&apos;t delete that idea.</p> : null}
+        {del.error ? <p role="alert" className={inlineError}>Couldn&apos;t delete that idea.</p> : null}
       </ConfirmDialog>
     </>
   );

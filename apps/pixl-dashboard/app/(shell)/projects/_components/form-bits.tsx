@@ -1,19 +1,31 @@
 "use client";
 
 // Small form building blocks for the project editor.
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { label as labelClass, textareaField } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { safeHttpUrl } from "@/lib/safe-url";
 import { checkRow, disclosure, hint } from "./styles";
 
-export function Row({ label, children, extra }: { label: ReactNode; children: ReactNode; extra?: ReactNode }) {
+/** `htmlFor` ties the label to a single control; without it the row is a labelled group. */
+export function Row({
+  label,
+  children,
+  extra,
+  htmlFor,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  extra?: ReactNode;
+  htmlFor?: string;
+}) {
+  const labelId = useId();
   return (
-    <div className="flex flex-col gap-1">
-      <span className={labelClass}>
-        {label}
+    <div className="flex min-w-0 flex-col gap-1" {...(htmlFor ? {} : { role: "group", "aria-labelledby": labelId })}>
+      <div className={labelClass}>
+        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span id={labelId}>{label}</span>}
         {extra ? <span className="ml-2 normal-case tracking-normal">{extra}</span> : null}
-      </span>
+      </div>
       {children}
     </div>
   );

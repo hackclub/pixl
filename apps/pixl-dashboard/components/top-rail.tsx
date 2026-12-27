@@ -7,11 +7,14 @@ import { ReIcon } from "@/components/pixel-icon";
 import { DisplayControls } from "@/components/display-controls";
 import { cn } from "@/lib/cn";
 
+/** null means the number could not be loaded, which must not read as zero. */
 export interface RailStats {
-  pixels: number;
-  re: number;
-  communityRe: number;
+  pixels: number | null;
+  re: number | null;
+  communityRe: number | null;
 }
+
+const show = (n: number | null) => (n === null ? "--" : n.toLocaleString("en-US"));
 
 const chip = cn(
   "flex cursor-default items-center gap-[8px] border-2 border-stroke bg-panel py-[5px] pr-[11px] pl-[6px]",
@@ -23,7 +26,7 @@ const chipLabel = "text-[11px] tracking-[.5px] text-dim";
 
 export function TopRail({ stats, className }: { stats?: RailStats | null; className?: string }) {
   return (
-    <div
+    <header
       data-top-rail
       className={cn(
         "fixed top-0 right-0 left-(--sidebar) z-[39] flex h-[54px] items-center justify-end gap-[10px] px-[20px]",
@@ -40,26 +43,26 @@ export function TopRail({ stats, className }: { stats?: RailStats | null; classN
             <span className={cn(chipSlot, "bg-teal [&_svg]:size-[15px]")}>
               <ReIcon />
             </span>
-            <span className={chipValue}>{stats.communityRe.toLocaleString()}</span>
+            <span className={chipValue}>{show(stats.communityRe)}</span>
             <span className={chipLabel}>CORE</span>
           </div>
           <div className={chip} title="Your Restoration Energy">
             <span className={cn(chipSlot, "bg-accent text-btn-ink [&_svg]:size-[15px]")}>
               <ReIcon />
             </span>
-            <span className={chipValue}>{stats.re.toLocaleString()}</span>
-            <span className={cn(chipLabel, "max-[560px]:hidden")}>RE</span>
+            <span className={chipValue}>{show(stats.re)}</span>
+            <span className={cn(chipLabel, "max-[560px]:sr-only")}>RE</span>
           </div>
           <div className={chip} title="Your pixels">
             <span className={cn(chipSlot, "bg-gold")}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="size-[16px]" src="/img/pixel.png" alt="px" />
             </span>
-            <span className={chipValue}>{stats.pixels.toLocaleString()}</span>
+            <span className={chipValue}>{show(stats.pixels)}</span>
           </div>
         </>
       ) : null}
       <DisplayControls />
-    </div>
+    </header>
   );
 }

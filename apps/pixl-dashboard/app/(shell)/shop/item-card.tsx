@@ -113,7 +113,7 @@ export function ItemCard({
       )}
     >
       <Link href={`/shop/${item.id}`} className="absolute inset-0 z-1" aria-label={item.name} />
-      {item.locked && !item.unlockPending ? <div className={cn(cornerTag, "left-[9px] bg-faint")}>LOCKED</div> : null}
+      {item.locked && !item.unlockPending ? <div className={cn(cornerTag, "left-[9px] bg-dim text-panel-deep")}>LOCKED</div> : null}
       {item.limited ? <div className={cn(cornerTag, "right-[9px] bg-gold")}>LIMITED</div> : null}
       {item.is_new && !item.limited ? <div className={cn(cornerTag, "right-[9px] bg-good")}>NEW</div> : null}
       {item.stock && item.stock.length ? (
@@ -124,11 +124,12 @@ export function ItemCard({
         <button
           type="button"
           className={cn(
-            "absolute top-[6px] right-[6px] z-3 flex size-[26px] items-center justify-center",
+            "absolute top-[6px] right-[6px] z-3 flex size-[26px] items-center pointer-coarse:size-[36px] justify-center",
             "border-2 border-stroke bg-panel text-[14px] leading-none text-faint hover:border-gold hover:text-gold",
             item.saved && "border-gold text-gold",
           )}
           title={item.saved ? "Saved, click to unsave" : "Save this item"}
+          aria-label={`Save ${item.name}`}
           aria-pressed={!!item.saved}
           onClick={onToggleSave}
         >

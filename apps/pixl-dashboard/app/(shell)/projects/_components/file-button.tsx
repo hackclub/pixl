@@ -51,7 +51,7 @@ export function FileButton({
           if (f) void handle(f);
         }}
       />
-      {msg ? <span className={hint("bad")}>{msg}</span> : null}
+      {msg ? <span role="alert" className={hint("bad")}>{msg}</span> : null}
     </span>
   );
 }

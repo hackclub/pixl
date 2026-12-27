@@ -88,19 +88,19 @@ export function Chamber({ level: l, energy, index }: { level: VaultLevel; energy
         "relative flex animate-vault-rise overflow-hidden motion-reduce:animate-none",
         on
           ? "hover:-translate-x-[2px] hover:-translate-y-[2px] hover:border-teal hover:shadow-drop"
-          : "opacity-78 brightness-[.97] saturate-[.7]",
+          : "bg-panel-deep shadow-none",
       )}
       style={{ animationDelay: `${Math.min(index * 70, 600)}ms` }}
     >
       <div
         className={cn(
           "flex w-[108px] shrink-0 flex-col items-center justify-center gap-[4px] border-r-2 border-stroke font-pixel max-[560px]:w-[76px]",
-          on ? "bg-teal text-panel-deep" : "bg-panel-deep text-faint",
+          on ? "bg-teal text-btn-ink" : "bg-panel-deep text-faint",
         )}
       >
         <span className="text-[10px] tracking-[3px]">VAULT LV</span>
         <span className="text-[40px] leading-none max-[560px]:text-[30px]">{l.level}</span>
-        <span className={cn("font-sans text-[15px]", !on && "opacity-80")}>{on ? "UNLOCKED" : "LOCKED"}</span>
+        <span className="font-sans text-[15px]">{on ? "UNLOCKED" : "LOCKED"}</span>
       </div>
       <div className="min-w-0 flex-1 px-[20px] py-[16px]">
         <div className="mb-[7px] flex flex-wrap items-center gap-[10px]">

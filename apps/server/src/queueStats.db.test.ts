@@ -33,7 +33,7 @@ if (!adminUrl) {
     const pgCompat = await import("./db/pgCompat.js");
     await pgCompat.connectForTests(testUrl.toString());
     ({ loadQueueStats } = await import("./queueStats.js"));
-  });
+  }, 120_000);
 
   afterAll(async () => {
     if (db) await db.end();

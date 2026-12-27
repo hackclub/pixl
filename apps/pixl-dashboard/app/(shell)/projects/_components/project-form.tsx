@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button, buttonVariants, field, selectField, textareaField } from "@/components/ui/primitives";
 import { LEVELS, PROJECT_TYPES, type HtStats, type Trial } from "../types";
 import type { FormState, SetForm } from "./editor-state";
@@ -49,7 +50,7 @@ export function ProjectForm({
 
   return (
     <div className={formGrid}>
-      <Row label="NAME *">
+      <Row label="NAME *" htmlFor="f-name">
         <input
           id="f-name"
           className={field}
@@ -60,8 +61,9 @@ export function ProjectForm({
           onChange={(e) => set({ name: e.target.value })}
         />
       </Row>
-      <Row label="DESCRIPTION">
+      <Row label="DESCRIPTION" htmlFor="f-desc">
         <textarea
+          id="f-desc"
           className={textareaField}
           maxLength={2000}
           value={form.description}
@@ -71,9 +73,13 @@ export function ProjectForm({
         />
       </Row>
       <div className="grid grid-cols-[1fr_1fr] gap-[14px] max-[720px]:grid-cols-1">
-        <Row label="GITHUB REPO" extra={<OpenLink url={form.repoUrl} />}>
+        <Row label="GITHUB REPO" htmlFor="f-repo" extra={<OpenLink url={form.repoUrl} />}>
           <input
             id="f-repo"
+            type="url"
+            inputMode="url"
+            autoCapitalize="none"
+            spellCheck={false}
             className={field}
             maxLength={500}
             value={form.repoUrl}
@@ -82,8 +88,13 @@ export function ProjectForm({
             onChange={(e) => set({ repoUrl: e.target.value })}
           />
         </Row>
-        <Row label="DEMO / PLAYABLE LINK" extra={<OpenLink url={form.demoUrl} />}>
+        <Row label="DEMO / PLAYABLE LINK" htmlFor="f-demo" extra={<OpenLink url={form.demoUrl} />}>
           <input
+            id="f-demo"
+            type="url"
+            inputMode="url"
+            autoCapitalize="none"
+            spellCheck={false}
             className={field}
             maxLength={10000}
             value={form.demoUrl}
@@ -102,8 +113,9 @@ export function ProjectForm({
         />
         <span className={hint()}>PNG, JPG or WebP, up to 15MB. You can also paste an image while not typing in a field. Preview shows at the top.</span>
       </Row>
-      <Row label="KIND">
+      <Row label="KIND" htmlFor="f-kind">
         <select
+          id="f-kind"
           className={selectField}
           value={form.kind}
           disabled={locked}
@@ -117,8 +129,9 @@ export function ProjectForm({
         ) : null}
       </Row>
       <HardwareFields form={form} set={set} projectId={projectId} locked={locked} usdPerHour={usdPerHour} />
-      <Row label="TRIAL (build for a Trial, or your own idea)">
+      <Row label="TRIAL (build for a Trial, or your own idea)" htmlFor="f-trial">
         <select
+          id="f-trial"
           className={selectField}
           value={form.sidequestId}
           disabled={locked}
@@ -146,8 +159,8 @@ export function ProjectForm({
           ) : null}
         </select>
       </Row>
-      <Row label="TYPE (helps reviewers know how to run it)">
-        <select className={selectField} value={form.projectType} disabled={locked} onChange={(e) => set({ projectType: e.target.value })}>
+      <Row label="TYPE (helps reviewers know how to run it)" htmlFor="f-type">
+        <select id="f-type" className={selectField} value={form.projectType} disabled={locked} onChange={(e) => set({ projectType: e.target.value })}>
           {PROJECT_TYPES.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
@@ -162,8 +175,8 @@ export function ProjectForm({
         label="This project is a game"
         desc="Adds a Games category for reviewers. Your platform/type and Software or Hardware review track stay the same."
       />
-      <Row label="TIER (your call, the reviewer confirms it)">
-        <select className={selectField} value={form.level} disabled={locked} onChange={(e) => set({ level: Number(e.target.value) })}>
+      <Row label="TIER (your call, the reviewer confirms it)" htmlFor="f-tier">
+        <select id="f-tier" className={selectField} value={form.level} disabled={locked} onChange={(e) => set({ level: Number(e.target.value) })}>
           {LEVELS.map(([name], i) => (
             <option key={name} value={i + 1}>
               {name}
@@ -182,8 +195,8 @@ export function ProjectForm({
         label="I used AI on this project"
         desc="Tick this if AI was part of your workflow. Be honest and specific: heavy AI use without your own polish gets rejected. Only you and reviewers see this."
       >
-        <Row label="WHAT DID YOU USE AI FOR? *">
-          <CountedTextarea value={form.aiNotes} onChange={(v) => set({ aiNotes: v })} max={2000} disabled={locked} placeholder="Which parts, which tools, how much..." />
+        <Row label="WHAT DID YOU USE AI FOR? *" htmlFor="f-ai">
+          <CountedTextarea id="f-ai" value={form.aiNotes} onChange={(v) => set({ aiNotes: v })} max={2000} disabled={locked} placeholder="Which parts, which tools, how much..." />
         </Row>
       </Disclosure>
       <Disclosure
@@ -197,8 +210,9 @@ export function ProjectForm({
             : "Tick this if you already shipped this project, here or in another Hack Club YSWS, and you're shipping it again as an update. Tell reviewers what's new: they'll only credit the new work."
         }
       >
-        <Row label="WHAT DID YOU CHANGE? *">
+        <Row label="WHAT DID YOU CHANGE? *" htmlFor="f-changes">
           <CountedTextarea
+            id="f-changes"
             value={form.isUpdate ? form.updateNotes : form.otherYswsNotes}
             onChange={(v) => set(form.isUpdate ? { updateNotes: v, ...(form.otherYsws ? { otherYswsNotes: v } : {}) } : { otherYswsNotes: v })}
             max={form.isUpdate && !form.otherYsws ? 8000 : 2000}
@@ -211,9 +225,9 @@ export function ProjectForm({
         <Button id="f-save" disabled={locked || saving} onClick={onSave}>
           {locked ? "IN REVIEW: CAN'T EDIT" : saving ? "SAVING..." : saveLabel}
         </Button>
-        <a className={buttonVariants({ variant: "dark" })} href="/projects">
+        <Link className={buttonVariants({ variant: "dark" })} href="/projects">
           CANCEL
-        </a>
+        </Link>
       </div>
     </div>
   );

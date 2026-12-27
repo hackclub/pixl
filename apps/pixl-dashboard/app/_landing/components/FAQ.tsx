@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useLocale } from "./LocaleProvider";
 
@@ -17,6 +17,7 @@ function FAQItem({
   open: boolean;
   onToggle: () => void;
 }) {
+  const answerId = useId();
   return (
     <motion.div
       initial={{ opacity: 0, y: 28 }}
@@ -29,19 +30,25 @@ function FAQItem({
       }}
     >
       <motion.div
-        className="bg-[#fffaf7] border-2 border-black cursor-pointer select-none"
+        className="bg-[#fffaf7] border-2 border-black"
         style={{ boxShadow: open ? "6px 6px 0px #ff8c37" : "6px 6px 0px #000" }}
         animate={{
           boxShadow: open ? "6px 6px 0px #ff8c37" : "6px 6px 0px #000",
         }}
         transition={{ duration: 0.2 }}
-        onClick={onToggle}
         whileHover={{ x: -2, y: -2, boxShadow: "8px 8px 0px #ec3750" }}
         whileTap={{ x: 0, y: 0, boxShadow: "2px 2px 0px #000" }}
       >
-        <div className="flex items-center justify-between px-6 py-5">
-          <div className="flex items-center gap-3 text-left">
+        <h3>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={answerId}
+            onClick={onToggle}
+            className="flex w-full items-center gap-3 px-6 py-5 text-left"
+          >
             <motion.span
+              aria-hidden="true"
               className="text-[#ec3750] font-black text-xl"
               animate={{ rotate: open ? 90 : 0 }}
               transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
@@ -49,12 +56,13 @@ function FAQItem({
               {">"}
             </motion.span>
             <span className="text-xl font-bold text-black">{question}</span>
-          </div>
-        </div>
+          </button>
+        </h3>
 
         <AnimatePresence initial={false}>
           {open && (
             <motion.div
+              id={answerId}
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
@@ -91,7 +99,7 @@ export function FAQ() {
       >
         {t.badge}
       </motion.p>
-      <motion.p
+      <motion.h2
         className="text-6xl font-black text-black mb-10"
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -99,7 +107,7 @@ export function FAQ() {
         transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
       >
         {t.title}
-      </motion.p>
+      </motion.h2>
 
       <div className="flex flex-col gap-4 max-w-200 w-full">
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
@@ -117,7 +125,6 @@ export function FAQ() {
                     target="_blank"
                     rel="noreferrer"
                     className="text-[#ec3750] font-bold underline"
-                    onClick={(e) => e.stopPropagation()}
                   >
                     {t.meetTheTeam}
                   </a>

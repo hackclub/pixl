@@ -4,9 +4,10 @@ import "server-only";
 import { serverApi } from "@/lib/server-api";
 import { BLACKOUT_SLUG, normalizeProject, type BlackoutEntry, type BlackoutState, type HtStats, type JournalEntry, type Project, type Trial } from "./types";
 
-export async function loadProjects(): Promise<Project[]> {
+/** null when apps/server didn't answer: that is not the same as having none. */
+export async function loadProjects(): Promise<Project[] | null> {
   const d = await serverApi<{ projects?: Record<string, unknown>[] }>("/api/projects");
-  return (d?.projects ?? []).map(normalizeProject);
+  return d ? (d.projects ?? []).map(normalizeProject) : null;
 }
 
 export async function loadStats(path = "/api/hackatime/stats"): Promise<HtStats | null> {
@@ -28,9 +29,9 @@ export async function loadBlackout(): Promise<BlackoutState> {
   return { op: d?.operation ?? null, entries };
 }
 
-export async function loadJournal(id: number): Promise<JournalEntry[]> {
+export async function loadJournal(id: number): Promise<JournalEntry[] | null> {
   const d = await serverApi<{ entries?: JournalEntry[] }>(`/api/projects/${id}/journal`);
-  return d?.entries ?? [];
+  return d ? (d.entries ?? []) : null;
 }
 
 export interface TimelineData {

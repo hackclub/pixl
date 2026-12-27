@@ -17,7 +17,7 @@ const DARK_PALETTES = [
 const themeOption = cn(
   "flex w-full items-center gap-[9px] border-none bg-transparent px-[11px] py-[8px] text-left",
   "font-pixel text-[13.5px] tracking-[.3px] whitespace-nowrap text-ink transition-colors duration-[120ms]",
-  "hover:bg-accent hover:text-panel-deep",
+  "hover:bg-accent hover:text-btn-ink",
 );
 const themeOptionSelected = "bg-theme-selected text-theme-selected-ink hover:bg-theme-selected";
 

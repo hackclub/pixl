@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { serverApi } from "@/lib/server-api";
 import { economy } from "../calc/economy";
+import { creationClosed } from "./countdown";
 import { loadTrials } from "./data";
 import { HackatimeReturnNotice } from "./_components/hackatime-notice";
 import { activeTrial, type TourTrial } from "./_tour/steps";
@@ -9,6 +10,16 @@ import { TourProvider } from "./_tour/tour-provider";
 // Wraps every /projects page so the guided tours survive client-side hops
 // between the list, /projects/new and a project editor.
 export default async function ProjectsLayout({ children }: { children: ReactNode }) {
+  // The tours walk a player through creating a project, which the server
+  // refuses after the deadline. No provider also hides the replay button.
+  if (creationClosed()) {
+    return (
+      <>
+        <HackatimeReturnNotice />
+        {children}
+      </>
+    );
+  }
   const [ob, trials] = await Promise.all([
     serverApi<{ ok?: boolean; done?: boolean }>("/api/profile/onboarding"),
     loadTrials(),

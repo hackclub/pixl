@@ -16,15 +16,28 @@ export function SafeImage({
   className,
   fallback = null,
   player = false,
+  priority = false,
 }: {
   src: unknown;
   alt?: string;
   className?: string;
   fallback?: React.ReactNode;
   player?: boolean;
+  /** The page's main image: load it right away instead of lazily. */
+  priority?: boolean;
 }) {
   const safe = player ? playerImageSrc(src) : safeImageSrc(src);
   if (!safe) return <>{fallback}</>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={safe} alt={alt} className={className} loading="lazy" referrerPolicy="no-referrer" />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={safe}
+      alt={alt}
+      className={className}
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : undefined}
+      decoding="async"
+      referrerPolicy="no-referrer"
+    />
+  );
 }

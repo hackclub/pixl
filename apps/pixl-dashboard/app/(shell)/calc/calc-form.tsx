@@ -232,7 +232,7 @@ export function CalcForm({
             className={cn(
               "flex size-5 shrink-0 items-center justify-center border-2 border-r-4 border-b-4 border-stroke bg-panel-2 text-btn-ink",
               "transition-[background-color] duration-[130ms] peer-checked:bg-gold peer-disabled:opacity-50",
-              "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-gold",
+              "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent",
               "[&_svg]:opacity-0 peer-checked:[&_svg]:opacity-100",
             )}
           >

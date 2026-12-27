@@ -5,8 +5,9 @@
 import Image from "next/image";
 import { useState } from "react";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
-import { Button, Input, Notice } from "@/components/ui/primitives";
+import { Button, Input, Label, Notice } from "@/components/ui/primitives";
 import { goTo, useAction } from "@/components/use-action";
+import { cn } from "@/lib/cn";
 import { startAuthFlow } from "@/lib/actions/flows";
 
 export interface CheckoutEligibility {
@@ -15,10 +16,37 @@ export interface CheckoutEligibility {
   summary: string;
 }
 
+/** What is about to be bought, shown again on the last confirm. */
+export interface CheckoutOrder {
+  summary: string;
+  option: string;
+  total: number;
+  balance: number | null;
+}
+
 export type CheckoutStep = null | "beacon" | "address" | "phone";
 
 export function firstStep(beacon: boolean): CheckoutStep {
   return beacon ? "beacon" : "address";
+}
+
+function OrderSummary({ order }: { order: CheckoutOrder }) {
+  const row = "flex flex-wrap justify-between gap-x-4";
+  return (
+    <dl className="flex flex-col gap-1 border-2 border-stroke bg-panel-2 px-3 py-2 text-[14px]">
+      <div className={row}>
+        <dt className="font-bold text-ink wrap-anywhere">{order.summary}</dt>
+        <dd className="font-bold tabular-nums text-ink">{order.total.toLocaleString("en-US")} px</dd>
+      </div>
+      {order.option ? <div className="text-dim wrap-anywhere">{order.option}</div> : null}
+      {order.balance !== null ? (
+        <div className={cn(row, "border-t border-stroke pt-1 text-dim")}>
+          <dt>Pixels left after this</dt>
+          <dd className="tabular-nums">{Math.max(0, Math.round(order.balance - order.total)).toLocaleString("en-US")} px</dd>
+        </div>
+      ) : null}
+    </dl>
+  );
 }
 
 export function Checkout({
@@ -26,6 +54,7 @@ export function Checkout({
   setStep,
   itemId,
   itemName,
+  order,
   beaconAvailable,
   eligibility,
   pending,
@@ -35,6 +64,7 @@ export function Checkout({
   setStep: (s: CheckoutStep) => void;
   itemId: number;
   itemName: string;
+  order: CheckoutOrder;
   beaconAvailable: number;
   eligibility: CheckoutEligibility;
   pending: boolean;
@@ -114,8 +144,11 @@ export function Checkout({
       </Dialog>
 
       {eligibility.hasAddress ? (
-        <Dialog open={step === "address"} onOpenChange={close} title="Confirm shipping address">
-          <p className="text-dim">We&apos;ll ship to: {eligibility.summary}</p>
+        <Dialog open={step === "address"} onOpenChange={close} title="Confirm your order">
+          <OrderSummary order={order} />
+          <p className="mt-3 text-dim">
+            We&apos;ll ship to: <strong className="text-ink">{eligibility.summary}</strong>
+          </p>
           {flow.error ? <Notice tone="bad" className="mt-3">{flow.error}</Notice> : null}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={() => setStep(null)}>
@@ -125,7 +158,7 @@ export function Checkout({
               Verify address
             </Button>
             <Button disabled={pending} onClick={afterAddress}>
-              Yes, ship here
+              {eligibility.hasPhone ? `Buy for ${order.total.toLocaleString("en-US")} px` : "Yes, ship here"}
             </Button>
           </div>
         </Dialog>
@@ -149,24 +182,34 @@ export function Checkout({
         title="Phone number needed"
         description="We need a phone number for shipping this prize. It's only asked once."
       >
-        <Input
-          type="tel"
-          placeholder="e.g. +1 555 123 4567"
-          value={phone}
-          maxLength={20}
-          autoComplete="tel"
-          onChange={(e) => {
-            setPhone(e.target.value);
-            setPhoneErr(null);
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitPhone();
           }}
-        />
-        {phoneErr ? <Notice tone="bad" className="mt-2">{phoneErr}</Notice> : null}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setStep(null)}>
-            Cancel
-          </Button>
-          <Button onClick={submitPhone}>Continue</Button>
-        </div>
+        >
+          <Label htmlFor="checkout-phone">Phone number</Label>
+          <Input
+            id="checkout-phone"
+            type="tel"
+            placeholder="e.g. +1 555 123 4567"
+            value={phone}
+            maxLength={20}
+            autoComplete="tel"
+            aria-invalid={phoneErr !== null}
+            onChange={(e) => {
+              setPhone(e.target.value);
+              setPhoneErr(null);
+            }}
+          />
+          {phoneErr ? <Notice tone="bad" className="mt-2">{phoneErr}</Notice> : null}
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setStep(null)}>
+              Cancel
+            </Button>
+            <Button type="submit">Buy for {order.total.toLocaleString("en-US")} px</Button>
+          </div>
+        </form>
       </Dialog>
     </>
   );

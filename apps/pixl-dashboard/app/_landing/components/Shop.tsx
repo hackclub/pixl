@@ -72,16 +72,17 @@ const ITEM_IMAGES = [
 // every angle and the row doesn't reshuffle on hydration.
 const TILTS = [-5, 3, -2, 6, -4, 2, -6, 4];
 
-function ShopItem({ item, index }: { item: { name: string }; index: number }) {
+function ShopItem({ item, index, copy }: { item: { name: string }; index: number; copy: boolean }) {
   const tilt = TILTS[index % TILTS.length];
   return (
     // Height drives the size and the width follows the image, so a keyboard is
     // wide and a plush is narrow instead of everything sitting in even columns.
-    <div className="shrink-0 flex flex-col items-center gap-2 px-3 sm:px-4">
+    <div aria-hidden={copy || undefined} className="shrink-0 flex flex-col items-center gap-2 px-3 sm:px-4">
       <div className="h-44 sm:h-60 lg:h-72 flex items-end justify-center">
         <img
           src={ITEM_IMAGES[index]}
-          alt={item.name}
+          // The name is written right below.
+          alt=""
           // Bounded on both axes. Height alone is not enough: a few items are
           // wordmarks or key art running 8:1, and those grew to thousands of
           // pixels wide before the width cap. The cap is twice the height cap,
@@ -143,7 +144,7 @@ export function Shop() {
       <Marquee duration={75} className="pt-4 items-end">
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
         {[...(t.items as any[]), ...(t.items as any[])].map((item: any, i: number) => (
-          <ShopItem key={i} item={item} index={i % t.items.length} />
+          <ShopItem key={i} item={item} index={i % t.items.length} copy={i >= t.items.length} />
         ))}
       </Marquee>
 

@@ -18,6 +18,7 @@ const projectFields = z.object({
   usedAi: z.boolean(),
   aiNotes: z.string().max(2000),
   projectType: z.enum(PROJECT_TYPES),
+  isGame: z.boolean(),
   level: z.number().int().min(1).max(4),
   kind: z.enum(["software", "hardware"]),
   needsFunding: z.boolean(),

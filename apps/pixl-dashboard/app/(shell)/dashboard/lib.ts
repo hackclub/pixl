@@ -1,4 +1,5 @@
 export interface Project {
+  id?: number;
   name: string;
   status: string;
   is_owner?: boolean;
@@ -25,6 +26,9 @@ export interface HackatimeStats {
   projects: HackatimeProjectStat[];
 }
 
+/** Every stage a submitted project can be waiting in. */
+export const IN_REVIEW = ["shipped", "second_review", "fraud_review"];
+
 export interface NextStep {
   h: string;
   s: string;
@@ -34,7 +38,8 @@ export interface NextStep {
 
 // The first match wins, so this reads top-down as "the most useful thing
 // right now."
-export function nextStep(projects: Project[]): NextStep {
+/** `canCreate` is false once submissions close: never send anyone to a form the server refuses. */
+export function nextStep(projects: Project[], canCreate = true): NextStep {
   const has = (s: string) => projects.find((p) => p.status === s);
   const needsWork = has("needs_changes");
   if (needsWork)
@@ -44,7 +49,7 @@ export function nextStep(projects: Project[]): NextStep {
       href: "/projects",
       b: "OPEN",
     };
-  const draft = has("draft");
+  const draft = canCreate ? has("draft") : undefined;
   if (draft)
     return {
       h: `Ship ${draft.name}`,
@@ -52,12 +57,19 @@ export function nextStep(projects: Project[]): NextStep {
       href: "/projects",
       b: "OPEN",
     };
-  if (has("shipped"))
+  if (projects.some((p) => IN_REVIEW.includes(p.status)))
     return {
       h: "You're in the review queue",
-      s: "Nothing to do but wait. Start the next one while you're here.",
-      href: "/projects",
-      b: "NEW PROJECT",
+      ...(canCreate
+        ? { s: "Nothing to do but wait. Start the next one while you're here.", href: "/projects/new", b: "NEW PROJECT" }
+        : { s: "Nothing to do but wait. Your project is still being reviewed.", href: "/projects", b: "OPEN" }),
+    };
+  if (!canCreate)
+    return {
+      h: "Pixl has ended",
+      s: "Submissions are closed. See what everyone built.",
+      href: "/explore",
+      b: "EXPLORE",
     };
   if (projects.length === 0)
     return {
@@ -69,7 +81,7 @@ export function nextStep(projects: Project[]): NextStep {
   return {
     h: "Start your next project",
     s: "Everything's approved. Pick up a trial or build something of your own.",
-    href: "/projects",
+    href: "/projects/new",
     b: "NEW PROJECT",
   };
 }

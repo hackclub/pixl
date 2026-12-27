@@ -39,7 +39,7 @@ export function CollabView({
         collaborator
       />
       {project.description ? <Markdown source={project.description} className="mb-4" /> : null}
-      <div className="mb-5 flex gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         {repo ? (
           <a className={buttonVariants({ variant: "ghost" })} href={repo} target="_blank" rel="noopener noreferrer">
             REPO
@@ -51,13 +51,13 @@ export function CollabView({
           </a>
         ) : null}
       </div>
-      <div className={sectionH}>COLLABORATORS</div>
+      <h2 className={sectionH}>COLLABORATORS</h2>
       <Collaborators projectId={project.id} collaborators={collaborators} isOwner={false} joinCode={null} />
-      <div className={sectionH}>MY HACKATIME</div>
+      <h2 className={sectionH}>MY HACKATIME</h2>
       <div className={cn(panel, "p-4")}>
         <MyHackatime self={collaborators.find((c) => c.isSelf)} stats={stats} projectId={project.id} />
       </div>
-      <div className={sectionH}>JOURNAL</div>
+      <h2 className={sectionH}>JOURNAL</h2>
       {journal}
     </div>
   );
