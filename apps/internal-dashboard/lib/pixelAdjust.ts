@@ -16,15 +16,21 @@ export type WholePixelsResult = { ok: true; amount: number } | { ok: false; erro
 export function parseWholePixels(raw: string): WholePixelsResult {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false, error: "Enter a number of pixels." };
-  const n = Math.round(Number(trimmed));
-  if (!Number.isFinite(n) || n <= 0) {
+  const tooLarge: WholePixelsResult = {
+    ok: false,
+    error: `That's more pixels than the ledger can hold. The most you can enter is ${MAX_MANUAL_PIXELS.toLocaleString("en-US")}.`,
+  };
+  const value = Number(trimmed);
+  // Very long digit strings (over ~308 digits) parse to Infinity. That is a
+  // real number that is simply too big, not a typo, so say so.
+  if (value === Infinity) return tooLarge;
+  if (!Number.isFinite(value)) {
     return { ok: false, error: "Enter a whole number of pixels greater than 0." };
   }
-  if (!Number.isSafeInteger(n) || n > MAX_MANUAL_PIXELS) {
-    return {
-      ok: false,
-      error: `That's more pixels than the ledger can hold. The most you can enter is ${MAX_MANUAL_PIXELS.toLocaleString("en-US")}.`,
-    };
+  const n = Math.round(value);
+  if (n > MAX_MANUAL_PIXELS) return tooLarge;
+  if (n <= 0) {
+    return { ok: false, error: "Enter a whole number of pixels greater than 0." };
   }
   return { ok: true, amount: n };
 }
