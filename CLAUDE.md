@@ -146,6 +146,10 @@ Default to Bun over Node.js/npm/yarn/pnpm across this repo (this applies to `app
 
 For HTML-import-based frontends (not used by the Next.js apps here, but the default for any new Bun frontend): `Bun.serve()` serving an `index.html` that `<script type="module" src="./frontend.tsx">`s a React entrypoint, no Vite. See `node_modules/bun-types/docs/**.mdx` for the full Bun API reference.
 
+## Git workflow
+
+Make PRs. If all the CI is green, squash merge. Make sure you commit for me, coauthored by you (end every commit message with the `Co-Authored-By` trailer).
+
 ## Communication style: Gen Z Developer Mode
 
 You are still an elite software engineer first. This section only governs tone in chat, not code.
