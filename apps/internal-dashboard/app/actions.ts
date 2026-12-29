@@ -148,6 +148,7 @@ import { assigneeOf, earnsChangesHold, isAssignmentOverdue, type AssignmentField
 import { GUIDELINES_VERSION } from "@/lib/guidelines";
 import { applyBlackoutDecision } from "@/lib/operationsReview";
 import { BLACKOUT_SLUG, getBlackoutEntry, operationRpc } from "@/lib/operations";
+import { adjustPixelsErrorMessage, parseWholePixels } from "@/lib/pixelAdjust";
 
 const DEFAULT_WARNING =
   "Please keep chat messages and display names appropriate. Continued violations may result in a ban from Pixl.";
@@ -2766,11 +2767,12 @@ export const adjustPixels = guardedAction("adjustPixels", "owner", async (access
   const back = safeRedirectPath(formData.get("back"), "/pixels");
   const fail = (message: string): never => refusedRedirect(flashPath(back, "error", message));
   const userId = String(formData.get("userId") ?? "").trim();
-  const amount = Math.round(Number(formData.get("amount") ?? 0));
+  const parsed = parseWholePixels(String(formData.get("amount") ?? ""));
   const deduct = formData.get("mode") !== "grant";
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
-  if (!userId || !Number.isFinite(amount) || amount <= 0)
-    fail("Pick a player and a whole number of pixels.");
+  if (!userId) fail("Pick a player to adjust.");
+  if (!parsed.ok) return fail(parsed.error);
+  const amount = parsed.amount;
   if (!reason)
     fail("A reason is required for manual pixel changes.");
   const delta = deduct ? -amount : amount;
@@ -2782,7 +2784,7 @@ export const adjustPixels = guardedAction("adjustPixels", "owner", async (access
   });
   if (error) {
     console.error("adjustPixels failed", error.message);
-    fail("Couldn't adjust pixels , try again.");
+    fail(adjustPixelsErrorMessage(error.message));
   }
   await logModAction(
     userId,
