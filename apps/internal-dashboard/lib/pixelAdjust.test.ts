@@ -13,6 +13,15 @@ describe("parseWholePixels", () => {
     if (!result.ok) expect(result.error).toContain("more pixels than the ledger can hold");
   });
 
+  test("says too large, not invalid, for digit strings past double range", () => {
+    // ~310 digits parses to Infinity in JS; it must still get the size message.
+    for (const huge of ["9".repeat(310), "9".repeat(2000), "1e400"]) {
+      const result = parseWholePixels(huge);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("more pixels than the ledger can hold");
+    }
+  });
+
   test("refuses anything past the safe integer limit", () => {
     expect(parseWholePixels(String(MAX_MANUAL_PIXELS + 2)).ok).toBe(false);
     expect(parseWholePixels(String(MAX_MANUAL_PIXELS)).ok).toBe(true);
