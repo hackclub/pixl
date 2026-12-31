@@ -19,14 +19,14 @@ You earn pixels from your hours and with those pixels, you can buy a ton of **cr
 
 ## Results
 
-Numbers as of December 27, 2026.
+Numbers as of December 27, 2026, except the NPS score, which is as of December 29, 2026.
 
 | | |
 |---|---|
 | Signups | 3,693 |
 | Projects approved | 361 |
 | Hours shipped | 5,415 |
-| NPS score | +49 (74 answers: 44 promoters, 22 passives, 8 detractors) |
+| NPS score | +48 (81 answers: 47 promoters, 26 passives, 8 detractors) |
 
 The NPS numbers, ratings and trend are on the [live stats page](https://dash.pixl.hackclub.com/api/nps/share/c57fffb46f11bf6d9e53ea8a4f6ee5a095e808e4ebdbc650d5494ed80c82c130). It shows numbers only, with no names and nothing players wrote.
 
