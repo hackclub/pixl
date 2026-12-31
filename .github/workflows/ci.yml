@@ -51,6 +51,7 @@ jobs:
       # lockfiles must stay in sync with package.json too.
       - name: Verify standalone lockfiles
         run: |
+          set -euo pipefail
           for app in server internal-dashboard pixorpheus; do
             tmp="$(mktemp -d)"
             cp "apps/$app/package.json" "apps/$app/bun.lock" "$tmp/"
@@ -59,6 +60,7 @@ jobs:
 
       - name: Typecheck
         run: |
+          set -euo pipefail
           bunx tsc --noEmit -p apps/server
           bun run --cwd apps/internal-dashboard typecheck
           bun run --cwd apps/pixl-dashboard typecheck
@@ -66,10 +68,11 @@ jobs:
 
       - name: Test
         run: |
-          bun run --cwd apps/server test
-          bun run --cwd apps/internal-dashboard test
-          bun run --cwd apps/pixl-dashboard test
-          bun run --cwd apps/pixorpheus test
+          set -euo pipefail
+          bun run --cwd apps/server test --coverage --coverage-reporter=text
+          bun run --cwd apps/internal-dashboard test --coverage --coverage-reporter=text
+          bun run --cwd apps/pixl-dashboard test --coverage --coverage-reporter=text
+          bun run --cwd apps/pixorpheus test --coverage --coverage-reporter=text
 
       # The budget page is a server-rendered route; typechecks alone won't
       # catch Next.js production build or route compilation errors.
