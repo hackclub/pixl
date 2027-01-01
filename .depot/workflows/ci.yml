@@ -103,7 +103,7 @@ jobs:
         run: |
           cd apps/server
           bun test \
-            './**/*.db.test.ts' \
+            $(git ls-files '*.db.test.ts') \
             ./src/routes/formVerification.test.ts \
             ./src/routes/cdnQuota.test.ts
 
@@ -167,7 +167,7 @@ jobs:
       - name: Test
         run: |
           cd apps/internal-dashboard
-          bun test './**/*.db.test.ts'
+          bun test $(git ls-files '*.db.test.ts')
 
   pixl-dashboard:
     name: Pixl dashboard typecheck and tests
