@@ -1,0 +1,14 @@
+name: CodeQL actions source
+
+# CodeQL's GitHub Actions analysis fails when no workflow exists. Keep this
+# manual no-op workflow until repository code scanning stops analyzing actions.
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "All CI runs in Depot; see .depot/workflows/."
