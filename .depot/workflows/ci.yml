@@ -1,3 +1,9 @@
+# Depot CI Migration
+# Source: .github/workflows/ci.yml
+#
+# Changes made:
+# - Changed GitHub runs-on labels to their Depot equivalents
+
 name: CI
 
 on:
@@ -15,7 +21,7 @@ concurrency:
 jobs:
   check:
     name: Typecheck and test
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
     # The *.db.test.ts suites need a real Postgres; this throwaway service
     # only exists for the duration of the job.
     services:
@@ -78,13 +84,41 @@ jobs:
 
   vulnerabilities:
     name: Dependency vulnerabilities
+    runs-on: depot-ubuntu-latest
     permissions:
       contents: read
-      security-events: write
-      actions: read
-    # Fails the run on any known-vulnerable dependency in any lockfile.
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
-    with:
-      scan-args: |-
-        --recursive
-        ./
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Fails the run on any known-vulnerable dependency in any lockfile.
+      - name: Scan dependencies
+        id: scan
+        uses: google/osv-scanner-action/osv-scanner-action@b7e784d42d6abb3382061ad6219ec31318d506ec # v2.8.1
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          scan-args: |-
+            --output=results.json
+            --format=json
+            --recursive
+            ./
+        continue-on-error: true
+
+      - name: Check that the scan completed
+        if: steps.scan.outcome == 'failure'
+        run: |
+          if [ ! -s results.json ]; then
+            echo "::error::OSV-Scanner failed without writing results.json."
+            exit 1
+          fi
+
+      - name: Report vulnerabilities
+        uses: google/osv-scanner-action/osv-reporter-action@b7e784d42d6abb3382061ad6219ec31318d506ec # v2.8.1
+        with:
+          scan-args: |-
+            --output=results.sarif
+            --new=results.json
+            --gh-annotations=false
+            --fail-on-vuln=true
