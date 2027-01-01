@@ -10,7 +10,7 @@
         "drizzle-orm": "^0.45.4",
         "express": "^4.22.3",
         "jsonwebtoken": "^9.0.3",
-        "postgres": "^3.4.11",
+        "postgres": "^3.4.12",
         "sharp": "^0.35.6",
         "ws": "^8.23.3",
         "zod": "^4.6.7",
@@ -347,7 +347,7 @@
 
     "path-to-regexp": ["path-to-regexp@0.1.13", "", {}, "sha512-A/AGNMFN3c8bOlvV9RreMdrv7jsmF9XIfDeCd87+I8RNg6s78BhJxMu69NEMHBSJFxKidViTEdruRwEk/WIKqA=="],
 
-    "postgres": ["postgres@3.4.11", "", {}, "sha512-Nq+91BoO4YpEuINyPO+Vq61gyZSqLnhYxxlmTM4yFnJNljC8awbwLlIfUyWlLFLb05Vkx3pPfv6FSvCu/CA2CA=="],
+    "postgres": ["postgres@3.4.12", "", {}, "sha512-IQukvvSRey4Lj1HgjK5cdqxMDdt+gmsWGTWudJn0wQc4C/RmokZZ0WouVlwbYCpXQadAPD1S16XTqWCGuDGWRg=="],
 
     "proxy-addr": ["proxy-addr@2.0.8", "", { "dependencies": { "forwarded": "0.2.0", "ipaddr.js": "1.9.1" } }, "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ=="],
 

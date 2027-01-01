@@ -224,7 +224,7 @@ jobs:
       # Fails the run on any known-vulnerable dependency in any lockfile.
       - name: Scan dependencies
         id: scan
-        uses: google/osv-scanner-action/osv-scanner-action@b7e784d42d6abb3382061ad6219ec31318d506ec # v2.8.1
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         env:
           GOTOOLCHAIN: auto
         with:
@@ -244,7 +244,7 @@ jobs:
           fi
 
       - name: Report vulnerabilities
-        uses: google/osv-scanner-action/osv-reporter-action@b7e784d42d6abb3382061ad6219ec31318d506ec # v2.8.1
+        uses: google/osv-scanner-action/osv-reporter-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
             --output=results.sarif
