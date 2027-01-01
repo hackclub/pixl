@@ -1,0 +1,253 @@
+# Depot CI migration
+# Source: .github/workflows/ci.yml
+# Split the original monolithic check into per-app checks and separate
+# Postgres-backed DB suites so failures identify the affected surface.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lockfiles:
+    name: Verify standalone lockfiles
+    runs-on: depot-ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # apps/server, apps/internal-dashboard and apps/pixorpheus build from
+      # their own folder in Docker with --frozen-lockfile, so their standalone
+      # lockfiles must stay in sync with package.json too.
+      - name: Verify standalone lockfiles
+        run: |
+          for app in server internal-dashboard pixorpheus; do
+            tmp="$(mktemp -d)"
+            cp "apps/$app/package.json" "apps/$app/bun.lock" "$tmp/"
+            (cd "$tmp" && bun install --frozen-lockfile --ignore-scripts > /dev/null)
+          done
+
+  server:
+    name: Server typecheck and unit tests
+    runs-on: depot-ubuntu-latest
+    env:
+      JWT_SECRET: ci-only-not-a-real-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bunx tsc --noEmit -p apps/server
+
+      - name: Test
+        run: |
+          cd apps/server
+          bun test \
+            --path-ignore-patterns '**/*.db.test.ts' \
+            --path-ignore-patterns 'src/routes/formVerification.test.ts' \
+            --path-ignore-patterns 'src/routes/cdnQuota.test.ts'
+
+  server-db:
+    name: Server database tests
+    runs-on: depot-ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PIXL_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+      JWT_SECRET: ci-only-not-a-real-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Test
+        run: |
+          cd apps/server
+          bun test \
+            $(git ls-files '*.db.test.ts') \
+            ./src/routes/formVerification.test.ts \
+            ./src/routes/cdnQuota.test.ts
+
+  internal-dashboard:
+    name: Internal dashboard typecheck, tests and build
+    runs-on: depot-ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run --cwd apps/internal-dashboard typecheck
+
+      - name: Test
+        run: |
+          cd apps/internal-dashboard
+          bun test --path-ignore-patterns '**/*.db.test.ts'
+
+      # The budget page is a server-rendered route; typechecks alone won't
+      # catch Next.js production build or route compilation errors.
+      - name: Build
+        run: bun run --cwd apps/internal-dashboard build
+
+  internal-dashboard-db:
+    name: Internal dashboard database tests
+    runs-on: depot-ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PIXL_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Test
+        run: |
+          cd apps/internal-dashboard
+          bun test $(git ls-files '*.db.test.ts')
+
+  pixl-dashboard:
+    name: Pixl dashboard typecheck and tests
+    runs-on: depot-ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run --cwd apps/pixl-dashboard typecheck
+
+      - name: Test
+        run: bun run --cwd apps/pixl-dashboard test
+
+  pixorpheus:
+    name: Pixorpheus typecheck and tests
+    runs-on: depot-ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install (workspace)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run --cwd apps/pixorpheus typecheck
+
+      - name: Test
+        run: bun run --cwd apps/pixorpheus test
+
+  vulnerabilities:
+    name: Dependency vulnerabilities
+    runs-on: depot-ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Fails the run on any known-vulnerable dependency in any lockfile.
+      - name: Scan dependencies
+        id: scan
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          scan-args: |-
+            --output=results.json
+            --format=json
+            --recursive
+            ./
+        continue-on-error: true
+
+      - name: Check that the scan completed
+        if: steps.scan.outcome == 'failure'
+        run: |
+          if [ ! -s results.json ]; then
+            echo "::error::OSV-Scanner failed without writing results.json."
+            exit 1
+          fi
+
+      - name: Report vulnerabilities
+        uses: google/osv-scanner-action/osv-reporter-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        with:
+          scan-args: |-
+            --output=results.sarif
+            --new=results.json
+            --gh-annotations=false
+            --fail-on-vuln=true

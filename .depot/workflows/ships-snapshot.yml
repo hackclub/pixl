@@ -1,7 +1,13 @@
+# Depot CI Migration
+# Source: .github/workflows/ships-snapshot.yml
+#
+# Changes made:
+# - Changed GitHub runs-on labels to their Depot equivalents
+
 name: Refresh PIXL Ships snapshot
 
 # Automatic refresh is paused while the snapshot reader is disabled.
-# Re-enable the 10-minute schedule only after configuring the GitHub Actions
+# Re-enable the 10-minute schedule only after configuring the Depot CI
 # SHIPS_SNAPSHOT_CRON_SECRET and validating the persisted snapshot rollout.
 on:
   workflow_dispatch: {}
@@ -14,7 +20,7 @@ concurrency:
 
 jobs:
   refresh:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
     timeout-minutes: 3
     steps:
       - name: Refresh the persistent PIXL Ships snapshot
